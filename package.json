@@ -1,0 +1,13 @@
+{
+  "name": "doc-control",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Document Control Gateway (POC) — CSS build untuk UI statis",
+  "scripts": {
+    "build:css": "tailwindcss -i ./src/app.css -o ./gateway/static/assets/app.css --minify",
+    "watch:css": "tailwindcss -i ./src/app.css -o ./gateway/static/assets/app.css --watch"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.17"
+  }
+}

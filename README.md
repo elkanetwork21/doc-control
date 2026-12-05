@@ -293,6 +293,25 @@ Untuk banyak PC, deploy `install-editgw.ps1` lewat GPO/logon script dengan
 `-WorkArea` share produksi. Sekali terpasang, pegawai cukup klik **Buka file**
 (tanpa copy path).
 
+## UI (Tailwind CSS)
+
+Semua halaman memakai **Tailwind CSS** dengan design system kecil di
+`src/app.css` (komponen `.card`, `.btn`, `.badge`, `.table-wrap`, dst. ditulis
+pakai `@apply`). CSS hasil build **di-commit** sebagai
+`gateway/static/assets/app.css`, jadi server tetap jalan tanpa Node/build step
+saat runtime.
+
+Setelah mengubah `src/app.css`, `tailwind.config.js`, atau markup di
+`gateway/static/**`, bangun ulang CSS-nya:
+
+```bash
+npm install          # sekali saja (devDependency: tailwindcss)
+npm run build:css    # tulis ulang gateway/static/assets/app.css (minified)
+```
+
+`node_modules/` tidak ikut di-commit maupun disalin ke image Docker — hanya file
+CSS hasil build yang dipakai container.
+
 ## Struktur
 
 ```
@@ -309,7 +328,9 @@ gateway/static/index.html          halaman pemilih peran
 gateway/static/user.html           dashboard pegawai
 gateway/static/doc-control.html    dashboard dokumen control
 gateway/static/administrator.html  dashboard IT
-gateway/static/assets/app.css      style bersama
+src/app.css             sumber Tailwind (design system, @apply komponen)
+tailwind.config.js      konfigurasi Tailwind (content + tema)
+gateway/static/assets/app.css      hasil build Tailwind (di-commit)
 gateway/static/assets/app.js       API client, dialog, toast, countdown
 gateway/static/assets/*.js         logika per halaman
 tests/test_flow.py      test end-to-end

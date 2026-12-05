@@ -6,7 +6,7 @@
 <title>Administrator (IT) — Gateway Edit Dokumen</title>
 <script>
   (function () {
-        var m = location.pathname.match(/\/(?:index\.html|user(?:\.html)?|doc-control(?:\.html)?|administrator(?:\.html)?|login(?:\.html)?)?\/?$/);
+    var m = location.pathname.match(/\/(?:index\.html|user(?:\.html)?|doc-control(?:\.html)?|administrator(?:\.html)?|login(?:\.html)?)?\/?$/);
     var base = m ? location.pathname.slice(0, m.index) : location.pathname;
     if (base.charAt(base.length - 1) !== "/") base += "/";
     document.write('<base href="' + base + '">');
@@ -14,7 +14,7 @@
 </script>
 <link rel="stylesheet" href="assets/app.css">
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#1d4ed8">
+<meta name="theme-color" content="#2563eb">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="EditGW">
@@ -26,20 +26,22 @@
 <header class="topbar">
   <a class="brand" href="index.html">
     <span class="brand-mark">EG</span>
-    <span class="brand-text"><b>Gateway Edit Dokumen</b><span>Administrator (IT)</span></span>
+    <span class="brand-text"><b>EditGateway</b><span>Administrator (IT)</span></span>
   </a>
   <span class="role-pill" id="rolePill">Administrator (IT)</span>
   <span class="spacer"></span>
   <span class="who" id="whoami">—</span>
-  <button class="btn ghost sm" type="button" id="logoutBtn">Keluar</button>
-  <button class="btn ghost sm" id="refreshBtn">Muat ulang</button>
-  <button class="btn ghost sm hide" type="button" data-pwa-install>Pasang app</button>
-  <a class="btn ghost sm" href="index.html">Ganti peran</a>
+  <div class="flex items-center gap-1.5">
+    <button class="btn ghost sm" id="refreshBtn" type="button" title="Muat ulang data">Muat ulang</button>
+    <button class="btn ghost sm hide" type="button" data-pwa-install>Pasang app</button>
+    <a class="btn ghost sm" href="index.html">Ganti peran</a>
+    <button class="btn sm" type="button" id="logoutBtn">Keluar</button>
+  </div>
 </header>
 
 <div class="app-shell">
   <aside class="sidebar" aria-label="Navigasi">
-    <div class="sidebar-title">Menu</div>
+    <div class="sidebar-title">Menu administrator</div>
     <nav class="sidebar-nav">
       <a href="#ringkasan" data-view="ringkasan" class="sidebar-link">Ringkasan</a>
       <a href="#status" data-view="status" class="sidebar-link">Status layanan</a>
@@ -54,297 +56,299 @@
       <a href="#audit" data-view="audit" class="sidebar-link">Audit trail</a>
     </nav>
   </aside>
+
   <main class="wrap">
-  <div class="page-head">
-    <div>
-      <h1>Administrator (IT)</h1>
-      <p class="lead">
-        Pantau kesehatan gateway, pengguna dan peran, seluruh transaksi, serta audit trail.
-        Halaman ini tidak dipakai untuk menyetujui dokumen — itu wewenang Dokumen Control.
-      </p>
+    <div class="page-head">
+      <div>
+        <h1>Administrator (IT)</h1>
+        <p class="lead">
+          Pantau kesehatan gateway, pengguna dan peran, seluruh transaksi, serta audit trail.
+          Halaman ini tidak dipakai untuk menyetujui dokumen — itu wewenang Dokumen Control.
+        </p>
+      </div>
     </div>
-  </div>
 
-  <div class="kpis" id="kpis" data-view="ringkasan"></div>
+    <div class="kpis" id="kpis" data-view="ringkasan"></div>
 
-  <section class="card" data-view="ringkasan">
-    <div class="card-head">
-      <h2>Token disetujui tapi belum digunakan</h2>
-      <span class="hint" id="unusedTokenCount"></span>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>#</th><th>Dokumen</th><th>Pemohon</th><th>Token</th><th>Berlaku sampai</th><th>Aksi</th></tr></thead>
-        <tbody id="unusedTokenRows"></tbody>
-      </table>
-    </div>
-  </section>
-  <section class="card" data-view="ringkasan">
-    <div class="card-head">
-      <h2>Tukar token (redeem)</h2>
-      <span class="hint">IT juga bisa redeem token untuk sesi edit</span>
-    </div>
-    <form id="redeemForm" class="row" style="gap:8px; align-items:flex-end">
-      <label class="field" style="flex:1 1 260px">
-        <span>Token dari Dokumen Control</span>
-        <input id="tokenInput" class="mono" placeholder="DC-XXXX-XXXX-XXXX" autocomplete="off">
-      </label>
-      <button class="btn primary" type="submit">Redeem token</button>
-    </form>
-    <p class="small muted" style="margin-top:8px">
-      Setelah redeem, sesi edit aktif muncul di tabel checkout dan file kerja siap dibuka.
-    </p>
-  </section>
-
-  <div class="grid-equal">
-    <section class="card" data-view="status">
+    <section class="card" data-view="ringkasan">
       <div class="card-head">
-        <h2>Status layanan</h2>
+        <h2>Token disetujui tapi belum digunakan</h2>
+        <span class="hint" id="unusedTokenCount"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Dokumen</th><th>Pemohon</th><th>Token</th><th>Berlaku sampai</th><th>Aksi</th></tr></thead>
+          <tbody id="unusedTokenRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" data-view="ringkasan">
+      <div class="card-head">
+        <h2>Tukar token (redeem)</h2>
+        <span class="hint">IT juga bisa redeem token untuk sesi edit</span>
+      </div>
+      <form id="redeemForm" class="row items-end">
+        <label class="field mb-0 min-w-[240px] flex-1">
+          <span>Token dari Dokumen Control</span>
+          <input id="tokenInput" class="mono uppercase tracking-[0.08em]" placeholder="DC-XXXX-XXXX-XXXX" autocomplete="off">
+        </label>
+        <button class="btn primary" type="submit">Redeem token</button>
+      </form>
+      <p class="small muted mt-2">
+        Setelah redeem, sesi edit aktif muncul di tabel checkout dan file kerja siap dibuka.
+      </p>
+    </section>
+
+    <div class="grid-equal">
+      <section class="card" data-view="status">
+        <div class="card-head">
+          <h2>Status layanan</h2>
+          <span class="spacer"></span>
+          <button class="btn sm" type="button" id="recheckBtn">Cek ulang</button>
+        </div>
+        <dl class="dl" id="healthLines">
+          <dt>Status</dt><dd id="healthStatus">memeriksa…</dd>
+          <dt>Latency</dt><dd id="healthLatency">—</dd>
+          <dt>Terakhir dicek</dt><dd id="healthTime">—</dd>
+          <dt>Endpoint</dt><dd class="mono" id="healthEndpoint">api/health</dd>
+        </dl>
+        <p class="callout mt-3">
+          Gateway berjalan tanpa dependency eksternal. Kalau status offline, cek proses
+          <code class="mono">run.py</code> dan koneksi ke port layanan.
+        </p>
+      </section>
+
+      <section class="card" data-view="pemeliharaan">
+        <div class="card-head">
+          <h2>Pemeliharaan</h2>
+          <span class="hint">aman dijalankan kapan saja</span>
+        </div>
+        <p class="small muted mb-3">
+          Menutup sesi edit yang sudah melewati batas waktu, mengarsipkan file kerjanya,
+          dan mengembalikan dokumen ke status tersedia. Worker juga menjalankan ini otomatis
+          setiap menit.
+        </p>
+        <button class="btn primary" type="button" id="expireBtn">Jalankan expire sweep</button>
+        <div class="divider my-4"></div>
+        <dl class="dl">
+          <dt>Peran di POC</dt><dd>USER · DOC_CONTROL · ADMIN</dd>
+          <dt>Otorisasi</dt><dd>diperiksa server, bukan hanya tampilan</dd>
+        </dl>
+      </section>
+    </div>
+
+    <section class="card" data-view="helper">
+      <div class="card-head">
+        <h2>Helper buka file (PC pegawai)</h2>
+        <span class="hint">satu file, dobel klik, terpasang</span>
         <span class="spacer"></span>
-        <button class="btn sm" type="button" id="recheckBtn">Cek ulang</button>
+        <a class="btn primary" href="api/client/setup.cmd" download>Unduh installer (1 file)</a>
       </div>
-      <dl class="dl" id="healthLines">
-        <dt>Status</dt><dd id="healthStatus">memeriksa…</dd>
-        <dt>Latency</dt><dd id="healthLatency">—</dd>
-        <dt>Terakhir dicek</dt><dd id="healthTime">—</dd>
-        <dt>Endpoint</dt><dd class="mono" id="healthEndpoint">api/health</dd>
-      </dl>
-      <p class="callout" style="margin-top:12px">
-        Gateway berjalan tanpa dependency eksternal. Kalau status offline, cek proses
-        <code class="mono">run.py</code> dan koneksi ke port layanan.
-      </p>
-    </section>
-
-    <section class="card" data-view="pemeliharaan">
-      <div class="card-head">
-        <h2>Pemeliharaan</h2>
-        <span class="hint">aman dijalankan kapan saja</span>
+      <div class="row items-end gap-3">
+        <label class="field mb-0 min-w-[240px] flex-1" for="docBase"><span>Root dokumen (DOC-CONTROL)</span>
+          <input id="docBase" type="text" autocomplete="off" placeholder="\\NAS\DOC-CONTROL"></label>
+        <label class="field mb-0 min-w-[240px] flex-1" for="workBase"><span>Workspace (WORK-AREA)</span>
+          <input id="workBase" type="text" autocomplete="off" placeholder="\\NAS\WORK-AREA"></label>
+        <button class="btn primary" type="button" id="savePaths">Simpan path</button>
       </div>
-      <p class="small muted" style="margin-bottom:12px">
-        Menutup sesi edit yang sudah melewati batas waktu, mengarsipkan file kerjanya,
-        dan mengembalikan dokumen ke status tersedia. Worker juga menjalankan ini otomatis
-        setiap menit.
+      <p class="small muted mt-2 min-h-[16px]" id="pathStatus">
+        Path dipakai tombol <b>Buka file</b> dan ditanam ke installer. Kosongkan bila
+        installer boleh menanyakan path sendiri. Ini hanya path yang dikirim ke PC,
+        bukan permission share di NAS.
       </p>
-      <button class="btn primary" type="button" id="expireBtn">Jalankan expire sweep</button>
-      <div class="divider" style="margin:16px 0"></div>
-      <dl class="dl">
-        <dt>Peran di POC</dt><dd>USER · DOC_CONTROL · ADMIN</dd>
-        <dt>Otorisasi</dt><dd>diperiksa server, bukan hanya tampilan</dd>
-      </dl>
-    </section>
-  </div>
-
-  <section class="card" data-view="helper">
-    <div class="card-head">
-      <h2>Helper buka file (PC pegawai)</h2>
-      <span class="hint">satu file, dobel klik, terpasang</span>
-      <span class="spacer"></span>
-      <a class="btn primary" href="api/client/setup.cmd" download>Unduh installer (1 file)</a>
-    </div>
-    <div class="row" style="gap:14px; flex-wrap:wrap; align-items:flex-end; margin-bottom:6px">
-      <label class="field" for="docBase" style="flex:1 1 260px"><span>Root dokumen (DOC-CONTROL)</span>
-        <input id="docBase" type="text" autocomplete="off" placeholder="\\NAS\DOC-CONTROL"></label>
-      <label class="field" for="workBase" style="flex:1 1 260px"><span>Workspace (WORK-AREA)</span>
-        <input id="workBase" type="text" autocomplete="off" placeholder="\\NAS\WORK-AREA"></label>
-      <button class="btn primary" type="button" id="savePaths">Simpan path</button>
-    </div>
-    <p class="small muted" style="margin:0; min-height:16px" id="pathStatus">
-      Path dipakai tombol <b>Buka file</b> dan ditanam ke installer. Kosongkan bila
-      installer boleh menanyakan path sendiri. Ini hanya path yang dikirim ke PC,
-      bukan permission share di NAS.
-    </p>
-    <p class="small muted" style="margin:0">
-      Satu file <code class="mono">Pasang-EditGateway.cmd</code> berisi helper
-      <code class="mono">editgw://</code> plus path WORK-AREA server ini
-      (<code class="mono" id="helperBase">—</code>). Tidak perlu ekstrak, tidak perlu
-      PowerShell, tidak perlu admin — yang memasang cukup dobel klik.
-    </p>
-    <div class="divider" style="margin:14px 0"></div>
-    <div class="small">
-      <b>Cara pasang di PC Windows:</b>
-      <ol style="margin:8px 0 0; padding-left:20px">
-        <li>Klik <b>Unduh installer (1 file)</b>, simpan di folder mana saja.</li>
-        <li>Dobel klik <code class="mono">Pasang-EditGateway.cmd</code>. Jendela hitam muncul sebentar, lalu tertulis <i>Selesai!</i>.</li>
-        <li>Kalau Windows menampilkan <i>Windows protected your PC</i>: klik <b>More info</b> &rarr; <b>Run anyway</b> (atau klik kanan file &rarr; Properties &rarr; centang Unblock &rarr; OK).</li>
-        <li>Balik ke halaman pegawai, klik <b>Buka file</b> — Word/Excel langsung terbuka dari share SMB.</li>
-      </ol>
-      <p class="muted" style="margin:10px 0 0">
-        Hanya untuk Windows. Perlu dipasang sekali per PC/user Windows. Kalau share
-        WORK-AREA pindah, unduh ulang installer-nya dan jalankan lagi.
-        Versi manual (zip): <a href="api/client/package" download>editgw-client.zip</a>.
+      <p class="small muted mt-1">
+        Satu file <code class="mono">Pasang-EditGateway.cmd</code> berisi helper
+        <code class="mono">editgw://</code> plus path WORK-AREA server ini
+        (<code class="mono" id="helperBase">—</code>). Tidak perlu ekstrak, tidak perlu
+        PowerShell, tidak perlu admin — yang memasang cukup dobel klik.
       </p>
-      <details style="margin:10px 0 0">
-        <summary><b>Kalau klik “Buka file” tidak bereaksi</b></summary>
-        <ol style="margin:8px 0 0; padding-left:20px">
-          <li>Buka halaman pegawai di <b>tab sendiri</b>, bukan di dalam panel/iframe
-              (browser memblokir <code class="mono">editgw://</code> dari iframe).</li>
-          <li>Klik pertama biasanya memunculkan izin <i>Open EditGateway?</i> di Chrome/Edge —
-              pilih <b>Open</b> / centang <i>Always allow</i>. Kalau tidak muncul, pastikan installer
-              dijalankan sebagai user yang sama dengan yang login di browser (bukan <i>Run as administrator</i>).</li>
-          <li>Setiap kegagalan helper sekarang muncul sebagai popup Windows dan tercatat di
-              <code class="mono">%LOCALAPPDATA%\EditGateway\open-editgw.log</code>.</li>
-          <li>Cek registry dari cmd (tanpa admin):
-            <pre class="cmd">reg query "HKCU\Software\Classes\editgw\shell\open\command"</pre>
-            harus menunjuk ke <code class="mono">…\EditGateway\open-editgw.ps1</code>.
-            Kalau kosong, jalankan ulang <code class="mono">Pasang-EditGateway.cmd</code>.</li>
+      <div class="divider my-3.5"></div>
+      <div class="small text-slate-700">
+        <b class="text-slate-900">Cara pasang di PC Windows:</b>
+        <ol class="mt-2 grid list-decimal gap-1 pl-5">
+          <li>Klik <b>Unduh installer (1 file)</b>, simpan di folder mana saja.</li>
+          <li>Dobel klik <code class="mono">Pasang-EditGateway.cmd</code>. Jendela hitam muncul sebentar, lalu tertulis <i>Selesai!</i>.</li>
+          <li>Kalau Windows menampilkan <i>Windows protected your PC</i>: klik <b>More info</b> &rarr; <b>Run anyway</b> (atau klik kanan file &rarr; Properties &rarr; centang Unblock &rarr; OK).</li>
+          <li>Balik ke halaman pegawai, klik <b>Buka file</b> — Word/Excel langsung terbuka dari share SMB.</li>
         </ol>
-      </details>
-      <p class="muted" style="margin:8px 0 0">Copot helper dari PC (opsional):</p>
-      <pre class="cmd" id="uninstallCmd">Remove-Item 'HKCU:\Software\Classes\editgw' -Recurse
+        <p class="muted mt-2.5">
+          Hanya untuk Windows. Perlu dipasang sekali per PC/user Windows. Kalau share
+          WORK-AREA pindah, unduh ulang installer-nya dan jalankan lagi.
+          Versi manual (zip): <a href="api/client/package" download>editgw-client.zip</a>.
+        </p>
+        <details class="mt-2.5">
+          <summary class="cursor-pointer font-medium text-slate-800">Kalau klik “Buka file” tidak bereaksi</summary>
+          <ol class="mt-2 grid list-decimal gap-1 pl-5">
+            <li>Buka halaman pegawai di <b>tab sendiri</b>, bukan di dalam panel/iframe
+                (browser memblokir <code class="mono">editgw://</code> dari iframe).</li>
+            <li>Klik pertama biasanya memunculkan izin <i>Open EditGateway?</i> di Chrome/Edge —
+                pilih <b>Open</b> / centang <i>Always allow</i>. Kalau tidak muncul, pastikan installer
+                dijalankan sebagai user yang sama dengan yang login di browser (bukan <i>Run as administrator</i>).</li>
+            <li>Setiap kegagalan helper sekarang muncul sebagai popup Windows dan tercatat di
+                <code class="mono">%LOCALAPPDATA%\EditGateway\open-editgw.log</code>.</li>
+            <li>Cek registry dari cmd (tanpa admin):
+              <pre class="cmd">reg query "HKCU\Software\Classes\editgw\shell\open\command"</pre>
+              harus menunjuk ke <code class="mono">…\EditGateway\open-editgw.ps1</code>.
+              Kalau kosong, jalankan ulang <code class="mono">Pasang-EditGateway.cmd</code>.</li>
+          </ol>
+        </details>
+        <p class="muted mt-2">Copot helper dari PC (opsional):</p>
+        <pre class="cmd" id="uninstallCmd">Remove-Item 'HKCU:\Software\Classes\editgw' -Recurse
 Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
-    </div>
-  </section>
-
-  <section class="card" data-view="pengguna">
-    <div class="card-head">
-      <h2>Pengguna &amp; peran</h2>
-      <span class="hint" id="userCount"></span>
-      <span class="spacer"></span>
-      <button class="btn primary sm" type="button" id="addUserBtn">Tambah pengguna</button>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Username</th><th>Nama</th><th>Email</th><th>Peran</th><th>Status</th><th class="right">Aksi</th></tr></thead>
-        <tbody id="userRows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="card" data-view="dokumen">
-    <div class="card-head">
-      <h2>Dokumen otoritatif</h2>
-      <span class="hint">hash = isi file di DOC-CONTROL</span>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Dokumen</th><th>Divisi</th><th>Status</th><th>Hash</th></tr></thead>
-        <tbody id="docRows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="card" data-view="permintaan">
-    <div class="card-head">
-      <h2>Semua permintaan</h2>
-      <span class="spacer"></span>
-      <select id="reqStatus" aria-label="Filter status permintaan">
-        <option value="ALL">Semua status</option>
-        <option value="PENDING">Menunggu</option>
-        <option value="APPROVED">Disetujui</option>
-        <option value="REDEEMED">Sesi berjalan</option>
-        <option value="CHECKED_IN">Selesai</option>
-        <option value="REJECTED">Ditolak</option>
-        <option value="EXPIRED">Kedaluwarsa</option>
-        <option value="CONFLICT">Konflik</option>
-        <option value="CANCELLED">Dibatalkan</option>
-      </select>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>#</th><th>Dokumen</th><th>Pemohon</th><th>Status</th><th>Dibuat</th><th>Catatan reviewer</th></tr></thead>
-        <tbody id="reqRows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="card" data-view="checkout">
-    <div class="card-head">
-      <h2>Semua checkout</h2>
-      <span class="spacer"></span>
-      <select id="coStatus" aria-label="Filter status checkout">
-        <option value="ALL">Semua status</option>
-        <option value="ACTIVE">Aktif</option>
-        <option value="SUBMITTED">Terkirim</option>
-        <option value="CONFLICT">Konflik</option>
-        <option value="EXPIRED">Kedaluwarsa</option>
-        <option value="REVOKED">Dicabut</option>
-        <option value="CANCELLED">Dibatalkan</option>
-      </select>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>#</th><th>Dokumen</th><th>Pegawai</th><th>Status</th><th>Berakhir</th><th>File kerja</th></tr></thead>
-        <tbody id="coRows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="card" data-view="tipe">
-    <div class="card-head">
-      <h2>Tipe dokumen</h2>
-      <span class="hint" id="typeCount"></span>
-      <span class="spacer"></span>
-      <button class="btn primary sm" type="button" id="addTypeBtn">Tambah tipe</button>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Kode</th><th>Nama</th><th>Deskripsi</th><th>Status</th><th class="right">Aksi</th></tr></thead>
-        <tbody id="typeRows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="card" data-view="database">
-    <div class="card-head">
-      <h2>Akses database (SQLite)</h2>
-      <span class="hint">hanya ADMIN, query SELECT/PRAGMA/WITH</span>
-      <span class="spacer"></span>
-      <div class="toolbar" style="gap:8px">
-        <select id="dbTable" aria-label="Pilih tabel" style="width:220px"></select>
-        <button class="btn sm" type="button" id="dbLoadBtn">Muat tabel</button>
       </div>
-    </div>
-    <div class="table-wrap" style="max-height:360px;overflow:auto">
-      <table>
-        <thead id="dbHead"><tr><th>—</th></tr></thead>
-        <tbody id="dbRows"></tbody>
-      </table>
-    </div>
-    <div class="divider" style="margin:14px 0"></div>
-    <label class="field">
-      <span>Query SQL (read-only)</span>
-      <textarea id="dbQuery" rows="4" placeholder="SELECT * FROM users LIMIT 20"></textarea>
-    </label>
-    <div class="row" style="gap:8px">
-      <button class="btn primary sm" type="button" id="dbRunBtn">Jalankan query</button>
-      <span class="muted small" id="dbQueryStatus"></span>
-    </div>
-    <div class="table-wrap" style="max-height:360px;overflow:auto;margin-top:10px">
-      <table>
-        <thead id="dbQHead"><tr><th>—</th></tr></thead>
-        <tbody id="dbQRows"></tbody>
-      </table>
-    </div>
-  </section>
+    </section>
 
-  <section class="card" data-view="audit">
-    <div class="card-head">
-      <h2>Audit trail</h2>
-      <span class="hint" id="auditCount"></span>
-      <span class="spacer"></span>
-      <div class="toolbar">
-        <input id="auditActor" type="search" placeholder="Filter aktor" aria-label="Filter aktor">
-        <select id="auditAction" aria-label="Filter aksi">
-          <option value="ALL">Semua aksi</option>
+    <section class="card" data-view="pengguna">
+      <div class="card-head">
+        <h2>Pengguna &amp; peran</h2>
+        <span class="hint" id="userCount"></span>
+        <span class="spacer"></span>
+        <button class="btn primary sm" type="button" id="addUserBtn">Tambah pengguna</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Username</th><th>Nama</th><th>Email</th><th>Peran</th><th>Status</th><th class="right">Aksi</th></tr></thead>
+          <tbody id="userRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" data-view="dokumen">
+      <div class="card-head">
+        <h2>Dokumen otoritatif</h2>
+        <span class="hint">hash = isi file di DOC-CONTROL</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Dokumen</th><th>Divisi</th><th>Status</th><th>Hash</th></tr></thead>
+          <tbody id="docRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" data-view="permintaan">
+      <div class="card-head">
+        <h2>Semua permintaan</h2>
+        <span class="spacer"></span>
+        <select id="reqStatus" aria-label="Filter status permintaan">
+          <option value="ALL">Semua status</option>
+          <option value="PENDING">Menunggu</option>
+          <option value="APPROVED">Disetujui</option>
+          <option value="REDEEMED">Sesi berjalan</option>
+          <option value="CHECKED_IN">Selesai</option>
+          <option value="REJECTED">Ditolak</option>
+          <option value="EXPIRED">Kedaluwarsa</option>
+          <option value="CONFLICT">Konflik</option>
+          <option value="CANCELLED">Dibatalkan</option>
         </select>
-        <button class="btn sm" type="button" id="exportBtn">Ekspor CSV</button>
       </div>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Waktu</th><th>Aktor</th><th>Aksi</th><th>Entitas</th><th>Meta</th></tr></thead>
-        <tbody id="auditRows"></tbody>
-      </table>
-    </div>
-  </section>
-</main>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Dokumen</th><th>Pemohon</th><th>Status</th><th>Dibuat</th><th>Catatan reviewer</th></tr></thead>
+          <tbody id="reqRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" data-view="checkout">
+      <div class="card-head">
+        <h2>Semua checkout</h2>
+        <span class="spacer"></span>
+        <select id="coStatus" aria-label="Filter status checkout">
+          <option value="ALL">Semua status</option>
+          <option value="ACTIVE">Aktif</option>
+          <option value="SUBMITTED">Terkirim</option>
+          <option value="CONFLICT">Konflik</option>
+          <option value="EXPIRED">Kedaluwarsa</option>
+          <option value="REVOKED">Dicabut</option>
+          <option value="CANCELLED">Dibatalkan</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Dokumen</th><th>Pegawai</th><th>Status</th><th>Berakhir</th><th>File kerja</th></tr></thead>
+          <tbody id="coRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" data-view="tipe">
+      <div class="card-head">
+        <h2>Tipe dokumen</h2>
+        <span class="hint" id="typeCount"></span>
+        <span class="spacer"></span>
+        <button class="btn primary sm" type="button" id="addTypeBtn">Tambah tipe</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Kode</th><th>Nama</th><th>Deskripsi</th><th>Status</th><th class="right">Aksi</th></tr></thead>
+          <tbody id="typeRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" data-view="database">
+      <div class="card-head">
+        <h2>Akses database (SQLite)</h2>
+        <span class="hint">hanya ADMIN, query SELECT/PRAGMA/WITH</span>
+        <span class="spacer"></span>
+        <div class="toolbar">
+          <select id="dbTable" class="w-[220px]" aria-label="Pilih tabel"></select>
+          <button class="btn sm" type="button" id="dbLoadBtn">Muat tabel</button>
+        </div>
+      </div>
+      <div class="table-wrap max-h-[360px] overflow-auto">
+        <table>
+          <thead id="dbHead"><tr><th>—</th></tr></thead>
+          <tbody id="dbRows"></tbody>
+        </table>
+      </div>
+      <div class="divider my-3.5"></div>
+      <label class="field">
+        <span>Query SQL (read-only)</span>
+        <textarea id="dbQuery" rows="4" placeholder="SELECT * FROM users LIMIT 20"></textarea>
+      </label>
+      <div class="row">
+        <button class="btn primary sm" type="button" id="dbRunBtn">Jalankan query</button>
+        <span class="muted small" id="dbQueryStatus"></span>
+      </div>
+      <div class="table-wrap mt-2.5 max-h-[360px] overflow-auto">
+        <table>
+          <thead id="dbQHead"><tr><th>—</th></tr></thead>
+          <tbody id="dbQRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" data-view="audit">
+      <div class="card-head">
+        <h2>Audit trail</h2>
+        <span class="hint" id="auditCount"></span>
+        <span class="spacer"></span>
+        <div class="toolbar">
+          <input id="auditActor" type="search" placeholder="Filter aktor" aria-label="Filter aktor">
+          <select id="auditAction" aria-label="Filter aksi">
+            <option value="ALL">Semua aksi</option>
+          </select>
+          <button class="btn sm" type="button" id="exportBtn">Ekspor CSV</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Waktu</th><th>Aktor</th><th>Aksi</th><th>Entitas</th><th>Meta</th></tr></thead>
+          <tbody id="auditRows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
 </div>
 
 <dialog id="dlg"></dialog>
 
 <footer class="foot">
   POC: token disimpan sebagai hash SHA-256 dan tidak pernah ditulis ke audit log.
-  Identitas masih memakai header <code class="mono">X-Actor</code>; produksi harus memakai sesi DSM/LDAP.
+  Identitas memakai sesi login gateway; produksi sebaiknya memakai DSM/LDAP.
 </footer>
 
 <script src="assets/app.js"></script>

@@ -6,7 +6,7 @@
 <title>Meja Dokumen Control — Gateway Edit Dokumen</title>
 <script>
   (function () {
-        var m = location.pathname.match(/\/(?:index\.html|user(?:\.html)?|doc-control(?:\.html)?|administrator(?:\.html)?|login(?:\.html)?)?\/?$/);
+    var m = location.pathname.match(/\/(?:index\.html|user(?:\.html)?|doc-control(?:\.html)?|administrator(?:\.html)?|login(?:\.html)?)?\/?$/);
     var base = m ? location.pathname.slice(0, m.index) : location.pathname;
     if (base.charAt(base.length - 1) !== "/") base += "/";
     document.write('<base href="' + base + '">');
@@ -14,7 +14,7 @@
 </script>
 <link rel="stylesheet" href="assets/app.css">
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#1d4ed8">
+<meta name="theme-color" content="#2563eb">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="EditGW">
@@ -26,20 +26,22 @@
 <header class="topbar">
   <a class="brand" href="index.html">
     <span class="brand-mark">EG</span>
-    <span class="brand-text"><b>Gateway Edit Dokumen</b><span>Meja Dokumen Control</span></span>
+    <span class="brand-text"><b>EditGateway</b><span>Dokumen Control</span></span>
   </a>
   <span class="role-pill" id="rolePill">Dokumen Control</span>
   <span class="spacer"></span>
   <span class="who" id="whoami">—</span>
-  <button class="btn ghost sm" type="button" id="logoutBtn">Keluar</button>
-  <button class="btn ghost sm" id="refreshBtn">Muat ulang</button>
-  <button class="btn ghost sm hide" type="button" data-pwa-install>Pasang app</button>
-  <a class="btn ghost sm" href="index.html">Ganti peran</a>
+  <div class="flex items-center gap-1.5">
+    <button class="btn ghost sm" id="refreshBtn" type="button" title="Muat ulang data">Muat ulang</button>
+    <button class="btn ghost sm hide" type="button" data-pwa-install>Pasang app</button>
+    <a class="btn ghost sm" href="index.html">Ganti peran</a>
+    <button class="btn sm" type="button" id="logoutBtn">Keluar</button>
+  </div>
 </header>
 
 <div class="app-shell">
   <aside class="sidebar" aria-label="Navigasi">
-    <div class="sidebar-title">Menu</div>
+    <div class="sidebar-title">Menu dokumen control</div>
     <nav class="sidebar-nav">
       <a href="#ringkasan" data-view="ringkasan" class="sidebar-link">Ringkasan</a>
       <a href="#dokbaru" data-view="dokbaru" class="sidebar-link">Dokumen baru</a>
@@ -50,145 +52,146 @@
       <a href="#audit" data-view="audit" class="sidebar-link">Audit trail</a>
     </nav>
   </aside>
+
   <main class="wrap">
-  <div class="page-head">
-    <div>
-      <h1>Meja Dokumen Control</h1>
-      <p class="lead">
-        Tinjau permintaan edit, terbitkan token sekali pakai, dan pantau sesi yang sedang berjalan.
-        Anda tidak perlu akses DSM — semuanya lewat gateway ini.
-      </p>
-    </div>
-  </div>
-
-  <div class="kpis" id="kpis" data-view="ringkasan"></div>
-
-  <section class="card hide" id="tokenPanel" data-view="ringkasan">
-    <div class="token-box">
-      <div class="row-between">
-        <strong>Token terbit — tampil sekali</strong>
-        <span class="badge s-APPROVED"><i></i>APPROVED</span>
+    <div class="page-head">
+      <div>
+        <h1>Meja Dokumen Control</h1>
+        <p class="lead">
+          Tinjau permintaan edit, terbitkan token sekali pakai, dan pantau sesi yang sedang berjalan.
+          Anda tidak perlu akses DSM — semuanya lewat gateway ini.
+        </p>
       </div>
-      <div class="token-value" id="tokenValue"></div>
-      <div class="row-between">
-        <div class="small muted" id="tokenMeta"></div>
-        <div class="row">
-          <button class="btn sm" type="button" id="copyTokenBtn">Salin token</button>
-          <button class="btn ghost sm" type="button" id="hideTokenBtn">Sembunyikan</button>
+    </div>
+
+    <div class="kpis" id="kpis" data-view="ringkasan"></div>
+
+    <section class="card hide" id="tokenPanel" data-view="ringkasan">
+      <div class="token-box mb-0">
+        <div class="row-between">
+          <strong>Token terbit — tampil sekali</strong>
+          <span class="badge s-APPROVED"><i></i>APPROVED</span>
         </div>
+        <div class="token-value" id="tokenValue"></div>
+        <div class="row-between">
+          <div class="small muted" id="tokenMeta"></div>
+          <div class="row">
+            <button class="btn sm" type="button" id="copyTokenBtn">Salin token</button>
+            <button class="btn ghost sm" type="button" id="hideTokenBtn">Sembunyikan</button>
+          </div>
+        </div>
+        <p class="small muted mt-2">
+          Berlaku sampai <span class="countdown" id="tokenExpiry" data-expires="">—</span>.
+          Kirim ke pemohon lewat kanal tepercaya; token tidak disimpan dalam bentuk terbaca dan
+          tidak muncul lagi setelah ditutup atau halaman dimuat ulang.
+        </p>
       </div>
-      <p class="small" style="margin-top:8px">
-        Berlaku sampai <span class="countdown" id="tokenExpiry" data-expires="">—</span>.
-        Kirim ke pemohon lewat kanal tepercaya; token tidak disimpan dalam bentuk terbaca dan
-        tidak muncul lagi setelah ditutup atau halaman dimuat ulang.
-      </p>
-    </div>
-  </section>
-
-  <section class="card" data-view="ringkasan">
-    <div class="card-head">
-      <h2>Token disetujui tapi belum digunakan</h2>
-      <span class="hint" id="unusedTokenCount"></span>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>#</th><th>Dokumen</th><th>Pemohon</th><th>Token</th><th>Berlaku sampai</th><th>Aksi</th></tr></thead>
-        <tbody id="unusedTokenRows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="card" data-view="dokbaru">
-    <div class="card-head">
-      <h2>Permintaan dokumen baru</h2>
-      <span class="hint" id="newDocCount"></span>
-    </div>
-    <div id="newDocQueue"></div>
-  </section>
-
-  <section class="card" data-view="penjelajah">
-    <div class="card-head">
-      <h2>Penjelajah dokumen (DOC-CONTROL)</h2>
-      <span class="hint">struktur folder &amp; file</span>
-      <span class="spacer"></span>
-      <button class="btn ghost sm" type="button" id="refreshTreeBtn">Muat ulang</button>
-    </div>
-    <div id="docTree" class="file-tree"></div>
-  </section>
-
-  <div class="grid-2">
-    <section class="card" data-view="antrean">
-      <div class="card-head">
-        <h2>Antrean persetujuan</h2>
-        <span class="hint" id="queueCount"></span>
-      </div>
-      <div id="queue"></div>
     </section>
 
-    <section class="card" data-view="sesi">
+    <section class="card" data-view="ringkasan">
       <div class="card-head">
-        <h2>Sesi edit aktif</h2>
-        <span class="hint">pantau &amp; cabut jika perlu</span>
+        <h2>Token disetujui tapi belum digunakan</h2>
+        <span class="hint" id="unusedTokenCount"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Dokumen</th><th>Pemohon</th><th>Token</th><th>Berlaku sampai</th><th>Aksi</th></tr></thead>
+          <tbody id="unusedTokenRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" data-view="dokbaru">
+      <div class="card-head">
+        <h2>Permintaan dokumen baru</h2>
+        <span class="hint" id="newDocCount"></span>
+      </div>
+      <div id="newDocQueue"></div>
+    </section>
+
+    <section class="card" data-view="penjelajah">
+      <div class="card-head">
+        <h2>Penjelajah dokumen (DOC-CONTROL)</h2>
+        <span class="hint">struktur folder &amp; file</span>
+        <span class="spacer"></span>
+        <button class="btn ghost sm" type="button" id="refreshTreeBtn">Muat ulang</button>
+      </div>
+      <div id="docTree" class="file-tree"></div>
+    </section>
+
+    <div class="grid-2">
+      <section class="card" data-view="antrean">
+        <div class="card-head">
+          <h2>Antrean persetujuan</h2>
+          <span class="hint" id="queueCount"></span>
+        </div>
+        <div id="queue"></div>
+      </section>
+
+      <section class="card" data-view="sesi">
+        <div class="card-head">
+          <h2>Sesi edit aktif</h2>
+          <span class="hint">pantau &amp; cabut jika perlu</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Pegawai / Dokumen</th><th>Sisa waktu</th><th class="right">Aksi</th></tr>
+            </thead>
+            <tbody id="activeRows"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <section class="card" data-view="riwayat">
+      <div class="card-head">
+        <h2>Riwayat permintaan</h2>
+        <span class="spacer"></span>
+        <div class="toolbar">
+          <select id="historyStatus" aria-label="Filter status">
+            <option value="ALL">Semua status</option>
+            <option value="PENDING">Menunggu</option>
+            <option value="APPROVED">Disetujui</option>
+            <option value="REDEEMED">Sesi berjalan</option>
+            <option value="CHECKED_IN">Selesai</option>
+            <option value="REJECTED">Ditolak</option>
+            <option value="EXPIRED">Kedaluwarsa</option>
+            <option value="CONFLICT">Konflik</option>
+            <option value="CANCELLED">Dibatalkan</option>
+          </select>
+          <input id="historySearch" type="search" placeholder="Cari dokumen / pemohon" aria-label="Cari riwayat">
+        </div>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>Pegawai / Dokumen</th><th>Sisa waktu</th><th class="right">Aksi</th></tr>
+            <tr><th>#</th><th>Dokumen</th><th>Pemohon</th><th>Durasi</th><th>Status</th><th>Dibuat</th><th>Catatan</th></tr>
           </thead>
-          <tbody id="activeRows"></tbody>
+          <tbody id="historyRows"></tbody>
         </table>
       </div>
     </section>
-  </div>
 
-  <section class="card" data-view="riwayat">
-    <div class="card-head">
-      <h2>Riwayat permintaan</h2>
-      <span class="spacer"></span>
-      <div class="toolbar">
-        <select id="historyStatus" aria-label="Filter status">
-          <option value="ALL">Semua status</option>
-          <option value="PENDING">Menunggu</option>
-          <option value="APPROVED">Disetujui</option>
-          <option value="REDEEMED">Sesi berjalan</option>
-          <option value="CHECKED_IN">Selesai</option>
-          <option value="REJECTED">Ditolak</option>
-          <option value="EXPIRED">Kedaluwarsa</option>
-          <option value="CONFLICT">Konflik</option>
-          <option value="CANCELLED">Dibatalkan</option>
-        </select>
-        <input id="historySearch" type="search" placeholder="Cari dokumen / pemohon" aria-label="Cari riwayat">
+    <section class="card" data-view="audit">
+      <div class="card-head">
+        <h2>Audit trail</h2>
+        <span class="hint">100 entri terakhir</span>
+        <span class="spacer"></span>
+        <div class="toolbar">
+          <select id="auditAction" aria-label="Filter aksi">
+            <option value="ALL">Semua aksi</option>
+          </select>
+        </div>
       </div>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr><th>#</th><th>Dokumen</th><th>Pemohon</th><th>Durasi</th><th>Status</th><th>Dibuat</th><th>Catatan</th></tr>
-        </thead>
-        <tbody id="historyRows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="card" data-view="audit">
-    <div class="card-head">
-      <h2>Audit trail</h2>
-      <span class="hint">100 entri terakhir</span>
-      <span class="spacer"></span>
-      <div class="toolbar">
-        <select id="auditAction" aria-label="Filter aksi">
-          <option value="ALL">Semua aksi</option>
-        </select>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Waktu</th><th>Aktor</th><th>Aksi</th><th>Entitas</th><th>Meta</th></tr></thead>
+          <tbody id="auditRows"></tbody>
+        </table>
       </div>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Waktu</th><th>Aktor</th><th>Aksi</th><th>Entitas</th><th>Meta</th></tr></thead>
-        <tbody id="auditRows"></tbody>
-      </table>
-    </div>
-  </section>
-</main>
+    </section>
+  </main>
 </div>
 
 <dialog id="dlg"></dialog>

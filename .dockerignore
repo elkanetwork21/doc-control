@@ -1,5 +1,10 @@
 data/
 tests/
+node_modules/
+src/
+package.json
+package-lock.json
+tailwind.config.js
 __pycache__/
 *.pyc
 *.db
