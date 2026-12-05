@@ -1,0 +1,1168 @@
+"""Aturan bisnis gateway edit dokumen.
+
+Alur: request -> approve (token) -> redeem (checkout) -> submit (check-in).
+Semua perubahan state yang menyentuh file dilakukan dalam satu transaksi DB
+(BEGIN IMMEDIATE), sehingga dua permintaan bersamaan tidak bisa sama-sama
+menang.
+"""
+import base64
+import hashlib
+import json
+import re
+import secrets
+import sqlite3
+
+from . import clock
+from .errors import ApiError, StorageError
+
+TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # tanpa I, O, 0, 1
+MAX_DURATION_HOURS = 168.0
+MAX_REASON_LEN = 500
+
+# Path share NAS: UNC \\NAS\SHARE[\sub] atau drive W:[\sub].
+SETTINGS_KEYS = ("doc_smb_base", "work_smb_base")
+SMB_PATH_RE = re.compile(
+    r'^(\\\\[^\\\s]+\\[^\\\s]+(\\[^\\/:*?"<>|]+)*'
+    r'|[A-Za-z]:(\\[^\\/:*?"<>|]+)*)$')
+
+
+def normalize_smb_base(value):
+    """Rapikan path share dari UI; kosong berarti belum diatur."""
+    text = (value or "").strip().replace("/", "\\").rstrip("\\")
+    if not text:
+        return ""
+    if not SMB_PATH_RE.match(text):
+        raise ApiError(
+            400, "invalid_path",
+            r'Path harus UNC (\\NAS\SHARE) atau drive (W:). Contoh: \\NAS\WORK-AREA')
+    return text
+
+
+def new_token_plain():
+    raw = "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(12))
+    return "DC-" + "-".join(raw[i:i + 4] for i in range(0, 12, 4))
+
+
+def hash_token(plain):
+    return hashlib.sha256(plain.strip().upper().encode()).hexdigest()
+
+
+def _hash_password(password):
+    salt = secrets.token_hex(8)
+    h = hashlib.sha256((salt + ":" + (password or "")).encode()).hexdigest()
+    return f"{salt}:{h}"
+
+
+def _verify_password(password, stored):
+    if not stored or ":" not in stored:
+        return False
+    salt, h = stored.split(":", 1)
+    return hashlib.sha256((salt + ":" + (password or "")).encode()).hexdigest() == h
+
+
+class Gateway:
+    def __init__(self, db, storage, token_ttl_hours=24.0, now=None):
+        self.db = db
+        self.storage = storage
+        self.token_ttl_hours = float(token_ttl_hours)
+        self.now = now or clock.utcnow
+
+    # ------------------------------------------------------------------ util
+    def _actor(self, username):
+        if not username:
+            raise ApiError(401, "unauthenticated",
+                           "Header X-Actor wajib diisi (di produksi: sesi DSM/LDAP).")
+        row = self.db.conn().execute(
+            "SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        if row is None:
+            raise ApiError(401, "unauthenticated", f"User tidak dikenal: {username}")
+        if not row["active"]:
+            raise ApiError(403, "forbidden", f"User nonaktif: {username}")
+        return row
+
+    @staticmethod
+    def _need(actor, *roles):
+        if actor["role"] not in roles:
+            raise ApiError(403, "forbidden",
+                           f"Aksi ini hanya untuk role: {', '.join(roles)}.")
+
+    def _audit(self, conn, actor, action, entity, entity_id, meta=None):
+        conn.execute(
+            "INSERT INTO audit_logs (actor, action, entity, entity_id, meta, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (actor, action, entity, str(entity_id),
+             json.dumps(meta or {}, ensure_ascii=False), clock.iso(self.now())))
+
+    @staticmethod
+    def _document(conn, doc_id=None, doc_code=None):
+        if doc_id is not None:
+            row = conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM documents WHERE doc_code = ?",
+                               (doc_code,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Dokumen tidak ditemukan.")
+        return row
+
+    @staticmethod
+    def _request(conn, request_id):
+        row = conn.execute(
+            "SELECT r.*, d.doc_code, d.title, d.nas_path, d.status AS doc_status,"
+            " t.id AS token_id, t.expires_at AS token_expires_at, t.uses AS token_uses,"
+            " t.used_at AS token_used_at, t.revoked_at AS token_revoked_at"
+            " FROM requests r JOIN documents d ON d.id = r.document_id"
+            " LEFT JOIN tokens t ON t.request_id = r.id"
+            " WHERE r.id = ?", (request_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Permintaan tidak ditemukan.")
+        return row
+
+    @staticmethod
+    def _checkout(conn, checkout_id):
+        row = conn.execute(
+            "SELECT c.*, d.doc_code, d.title, d.nas_path, d.status AS doc_status,"
+            " d.current_hash AS doc_hash"
+            " FROM checkouts c JOIN documents d ON d.id = c.document_id"
+            " WHERE c.id = ?", (checkout_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Checkout tidak ditemukan.")
+        return row
+
+    @staticmethod
+    def _document_payload(row):
+        return {
+            "id": row["id"],
+            "doc_code": row["doc_code"],
+            "title": row["title"],
+            "department": row["department"],
+            "status": row["status"],
+            "hash": row["current_hash"],
+        }
+
+    @staticmethod
+    def _request_payload(row):
+        return {
+            "id": row["id"],
+            "document_id": row["document_id"],
+            "doc_code": row["doc_code"],
+            "title": row["title"],
+            "requester": row["requester"],
+            "reason": row["reason"],
+            "duration_hours": row["duration_hours"],
+            "status": row["status"],
+            "reviewer_note": row["reviewer_note"],
+            "created_at": row["created_at"],
+            "token_id": (row["token_id"] if "token_id" in row.keys() else None),
+            "token_expires_at": (row["token_expires_at"] if "token_expires_at" in row.keys() else None),
+            "expires_at": (row["token_expires_at"] if "token_expires_at" in row.keys() else None),
+            "token_uses": (row["token_uses"] if ("token_uses" in row.keys() and row["token_uses"] is not None) else 0),
+            "token_used_at": (row["token_used_at"] if "token_used_at" in row.keys() else None),
+            "token_used": bool(row["token_used_at"]) if ("token_used_at" in row.keys() and row["token_used_at"]) else False,
+            "token_revoked_at": (row["token_revoked_at"] if "token_revoked_at" in row.keys() else None),
+        }
+
+    @staticmethod
+    def _checkout_payload(row):
+        return {
+            "id": row["id"],
+            "document_id": row["document_id"],
+            "doc_code": row["doc_code"],
+            "title": row["title"],
+            "username": row["username"],
+            "status": row["status"],
+            "work_path": row["work_path"],
+            "base_hash": row["base_hash"],
+            "checked_out_at": row["checked_out_at"],
+            "expires_at": row["expires_at"],
+        }
+
+    # --------------------------------------------------------------- queries
+    # ---------------------------------------------------------------- setelan
+    def get_settings(self):
+        data = {key: "" for key in SETTINGS_KEYS}
+        for row in self.db.conn().execute("SELECT key, value FROM settings"):
+            if row["key"] in data:
+                data[row["key"]] = row["value"]
+        return data
+
+    def setting(self, key, default=""):
+        return self.get_settings().get(key) or default
+
+    def save_settings(self, actor_name, values):
+        """Hanya ADMIN/IT yang boleh mengubah path share."""
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        clean = {}
+        for key in SETTINGS_KEYS:
+            if key in values:
+                clean[key] = normalize_smb_base(values.get(key))
+        if not clean:
+            raise ApiError(400, "invalid_body",
+                           "Kirim minimal satu dari: " + ", ".join(SETTINGS_KEYS) + ".")
+        now = clock.iso(self.now())
+        with self.db.write() as conn:
+            for key, value in clean.items():
+                conn.execute(
+                    "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)"
+                    " ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
+                    " updated_at = excluded.updated_at", (key, value, now))
+            self._audit(conn, actor["username"], "settings.update", "settings",
+                        "paths", clean)
+        return self.get_settings()
+
+    # ----- TIPE DOKUMEN (diatur IT) ----------------------------------
+    def list_document_types(self, actor_name, include_inactive=False):
+        self._actor(actor_name)
+        sql = "SELECT * FROM document_types"
+        if not include_inactive:
+            sql += " WHERE active = 1"
+        sql += " ORDER BY name"
+        rows = self.db.conn().execute(sql).fetchall()
+        return [self._document_type_payload(row) for row in rows]
+
+    def create_document_type(self, actor_name, code, name, description=""):
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        code = (code or "").strip().upper()
+        name = (name or "").strip()
+        if not code or not name:
+            raise ApiError(400, "invalid_input",
+                           "Kode dan nama tipe dokumen wajib diisi.")
+        now = clock.iso(self.now())
+        try:
+            with self.db.write() as conn:
+                conn.execute(
+                    "INSERT INTO document_types (code, name, description, active, created_at)"
+                    " VALUES (?, ?, ?, 1, ?)", (code, name, description or "", now))
+        except sqlite3.IntegrityError:
+            raise ApiError(409, "duplicate_type", "Kode tipe dokumen sudah ada.")
+        import sqlite3
+        row = self.db.conn().execute(
+            "SELECT * FROM document_types WHERE code = ?", (code,)).fetchone()
+        self._audit(self.db.conn(), actor["username"], "doctype.created",
+                    "document_type", str(row["id"]), {"code": code})
+        return self._document_type_payload(row)
+
+    def update_document_type(self, actor_name, type_id, code=None, name=None,
+                             description=None, active=None):
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        row = self.db.conn().execute(
+            "SELECT * FROM document_types WHERE id = ?", (type_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Tipe dokumen tidak ditemukan.")
+        new_code = (code if code is not None else row["code"]).strip().upper()
+        new_name = (name if name is not None else row["name"]).strip()
+        new_desc = description if description is not None else row["description"]
+        new_active = 1 if (active if active is not None else row["active"]) else 0
+        if not new_code or not new_name:
+            raise ApiError(400, "invalid_input",
+                           "Kode dan nama tipe dokumen wajib diisi.")
+        try:
+            with self.db.write() as conn:
+                conn.execute(
+                    "UPDATE document_types SET code=?, name=?, description=?, active=?"
+                    " WHERE id=?", (new_code, new_name, new_desc, new_active, type_id))
+        except sqlite3.IntegrityError:
+            raise ApiError(409, "duplicate_type", "Kode tipe dokumen sudah ada.")
+        updated = self.db.conn().execute(
+            "SELECT * FROM document_types WHERE id = ?", (type_id,)).fetchone()
+        self._audit(self.db.conn(), actor["username"], "doctype.updated",
+                    "document_type", str(type_id), {"code": new_code})
+        return self._document_type_payload(updated)
+
+    def delete_document_type(self, actor_name, type_id):
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        row = self.db.conn().execute(
+            "SELECT * FROM document_types WHERE id = ?", (type_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Tipe dokumen tidak ditemukan.")
+        with self.db.write() as conn:
+            conn.execute("UPDATE document_types SET active = 0 WHERE id = ?",
+                         (type_id,))
+        self._audit(self.db.conn(), actor["username"], "doctype.deleted",
+                    "document_type", str(type_id), {})
+        return {"ok": True}
+
+    # ----- UNGGAH DOKUMEN BARU ---------------------------------------
+    def upload_new_document(self, actor_name, filename, content_b64,
+                            doc_type_id=None, title=None, reason=""):
+        actor = self._actor(actor_name)
+        if not filename:
+            raise ApiError(400, "invalid_input", "Nama file wajib diisi.")
+        try:
+            content = base64.b64decode(content_b64, validate=True)
+        except Exception:
+            raise ApiError(400, "invalid_file", "Isi file tidak valid (base64).")
+        if not content:
+            raise ApiError(400, "invalid_file", "File kosong.")
+        if len(content) > 20 * 1024 * 1024:
+            raise ApiError(413, "file_too_large", "File maksimal 20 MB.")
+        staging = self.storage.save_upload(filename, content)
+        title = (title or "").strip() or filename
+        reason = (reason or "").strip()
+        now = clock.iso(self.now())
+        doc_type = None
+        if doc_type_id is not None:
+            doc_type = self.db.conn().execute(
+                "SELECT * FROM document_types WHERE id = ?", (doc_type_id,)).fetchone()
+            if doc_type is None:
+                self.storage.drop_staging(staging)
+                raise ApiError(404, "not_found", "Tipe dokumen tidak ditemukan.")
+        with self.db.write() as conn:
+            conn.execute(
+                "INSERT INTO new_document_requests (requester, original_filename,"
+                " stored_path, doc_type_id, title, reason, status, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?)",
+                (actor["username"], filename, staging, doc_type_id, title, reason,
+                 now))
+            rid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        self._audit(self.db.conn(), actor["username"], "uploaddoc.created",
+                    "new_document_request", str(rid),
+                    {"filename": filename, "doc_type_id": doc_type_id})
+        return self._new_doc_request_payload(
+            self.db.conn().execute(
+                "SELECT * FROM new_document_requests WHERE id = ?", (rid,)).fetchone())
+
+    def list_new_document_requests(self, actor_name, scope="pending"):
+        actor = self._actor(actor_name)
+        if scope == "mine":
+            rows = self.db.conn().execute(
+                "SELECT * FROM new_document_requests WHERE requester = ?"
+                " ORDER BY id DESC", (actor["username"],)).fetchall()
+        else:
+            self._need(actor, "DOC_CONTROL", "ADMIN")
+            if scope == "pending":
+                rows = self.db.conn().execute(
+                    "SELECT * FROM new_document_requests WHERE status = 'PENDING'"
+                    " ORDER BY id DESC").fetchall()
+            else:
+                rows = self.db.conn().execute(
+                    "SELECT * FROM new_document_requests ORDER BY id DESC").fetchall()
+        return [self._new_doc_request_payload(r) for r in rows]
+
+    def approve_new_document(self, actor_name, request_id, department,
+                             doc_code=None):
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        row = self.db.conn().execute(
+            "SELECT * FROM new_document_requests WHERE id = ?", (request_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Permintaan dokumen baru tidak ditemukan.")
+        if row["status"] != "PENDING":
+            raise ApiError(409, "invalid_state", "Permintaan sudah diproses.")
+        department = (department or "").strip()
+        if not department:
+            raise ApiError(400, "invalid_input", "Departemen wajib diisi.")
+        # generate doc_code
+        if not doc_code:
+            doc_code = self._generate_doc_code(department)
+        # ensure unique
+        existing = self.db.conn().execute(
+            "SELECT id FROM documents WHERE doc_code = ?", (doc_code,)).fetchone()
+        if existing is not None:
+            raise ApiError(409, "duplicate_code", "Kode dokumen sudah ada.")
+        # sanitize folder + filename
+        import re as _re
+        folder = _re.sub(r"[^A-Za-z0-9._-]", "-", department).strip("-") or "umum"
+        from .storage import _sanitize_filename
+        filename = _sanitize_filename(row["original_filename"])
+        nas_path = "%s/%s" % (folder, filename)
+        # move file
+        self.storage.move_upload_to_doc(row["stored_path"], nas_path)
+        from .storage import sha256_file
+        file_hash = sha256_file(self.storage.source_path(nas_path))
+        now = clock.iso(self.now())
+        with self.db.write() as conn:
+            conn.execute(
+                "INSERT INTO documents (doc_code, title, department, nas_path,"
+                " current_hash, status, created_at) VALUES (?, ?, ?, ?, ?, 'AVAILABLE', ?)",
+                (doc_code, row["title"], department, nas_path, file_hash, now))
+            doc_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                "UPDATE new_document_requests SET status='APPROVED', reviewed_by=?,"
+                " reviewed_at=?, department=?, doc_code=? WHERE id=?",
+                (actor["username"], now, department, doc_code, request_id))
+        self._audit(self.db.conn(), actor["username"], "uploaddoc.approved",
+                    "new_document_request", str(request_id),
+                    {"doc_code": doc_code, "department": department})
+        return {
+            "status": "APPROVED",
+            "doc_code": doc_code,
+            "document_id": doc_id,
+            "department": department,
+            "nas_path": nas_path,
+        }
+
+    def reject_new_document(self, actor_name, request_id, note=""):
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        row = self.db.conn().execute(
+            "SELECT * FROM new_document_requests WHERE id = ?", (request_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Permintaan dokumen baru tidak ditemukan.")
+        if row["status"] != "PENDING":
+            raise ApiError(409, "invalid_state", "Permintaan sudah diproses.")
+        now = clock.iso(self.now())
+        with self.db.write() as conn:
+            conn.execute(
+                "UPDATE new_document_requests SET status='REJECTED', reviewed_by=?,"
+                " reviewed_at=?, reviewer_note=? WHERE id=?",
+                (actor["username"], now, note or "", request_id))
+        self.storage.drop_staging(row["stored_path"])
+        self._audit(self.db.conn(), actor["username"], "uploaddoc.rejected",
+                    "new_document_request", str(request_id), {"note": note or ""})
+        return {"status": "REJECTED"}
+
+    def _generate_doc_code(self, department):
+        import random, string
+        prefix = "DC-" + (department[:3].upper() if department else "DOC")
+        # ensure alphanumeric
+        prefix = "".join(c for c in prefix if c.isalnum() or c == "-")
+        for _ in range(10):
+            code = "%s-%s" % (prefix, "".join(
+                random.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(4)))
+            exists = self.db.conn().execute(
+                "SELECT 1 FROM documents WHERE doc_code = ?", (code,)).fetchone()
+            if not exists:
+                return code
+        raise ApiError(500, "code_gen_failed", "Gagal membuat kode dokumen.")
+
+    def _document_type_payload(self, row):
+        return {
+            "id": row["id"],
+            "code": row["code"],
+            "name": row["name"],
+            "description": row["description"],
+            "active": bool(row["active"]),
+        }
+
+    def _new_doc_request_payload(self, row):
+        doc_type = None
+        if row["doc_type_id"] is not None:
+            dt = self.db.conn().execute(
+                "SELECT * FROM document_types WHERE id = ?", (row["doc_type_id"],)).fetchone()
+            if dt is not None:
+                doc_type = self._document_type_payload(dt)
+        return {
+            "id": row["id"],
+            "requester": row["requester"],
+            "original_filename": row["original_filename"],
+            "doc_type": doc_type,
+            "title": row["title"],
+            "reason": row["reason"],
+            "status": row["status"],
+            "department": row["department"],
+            "doc_code": row["doc_code"],
+            "reviewed_by": row["reviewed_by"],
+            "reviewer_note": row["reviewer_note"],
+            "created_at": row["created_at"],
+        }
+
+    # --------------------------------------------------------- akses database (IT)
+    def db_tables(self, actor_name):
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        rows = self.db.conn().execute(
+            "SELECT name, type FROM sqlite_master WHERE type IN ('table','view')"
+            " AND name NOT LIKE 'sqlite_%' ORDER BY name").fetchall()
+        out = []
+        for r in rows:
+            try:
+                cnt = self.db.conn().execute(
+                    f'SELECT COUNT(*) FROM "{r["name"]}"').fetchone()[0]
+            except Exception:
+                cnt = None
+            out.append({"name": r["name"], "type": r["type"], "rows": cnt})
+        return out
+
+    def db_table_rows(self, actor_name, table, limit=50):
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        table = (table or "").strip()
+        if not table or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table):
+            raise ApiError(400, "invalid_table", "Nama tabel tidak valid.")
+        exists = self.db.conn().execute(
+            "SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name = ?",
+            (table,)).fetchone()
+        if not exists:
+            raise ApiError(404, "not_found", "Tabel tidak ditemukan.")
+        limit = max(1, min(int(limit or 50), 500))
+        cur = self.db.conn().execute(f'SELECT * FROM "{table}" LIMIT ?', (limit,))
+        cols = [d[0] for d in cur.description]
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        return {"table": table, "columns": cols, "rows": rows, "limit": limit}
+
+    def db_query(self, actor_name, sql):
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        sql = (sql or "").strip()
+        if not sql:
+            raise ApiError(400, "invalid_query", "Query wajib diisi.")
+        lowered = sql.lower().lstrip()
+        if not (lowered.startswith("select") or lowered.startswith("pragma")
+                or lowered.startswith("with")):
+            raise ApiError(400, "forbidden_query",
+                           "Hanya query SELECT/PRAGMA/WITH yang diizinkan.")
+        # blok multi-statement
+        cleaned = sql.rstrip().rstrip(";").strip()
+        if ";" in cleaned:
+            raise ApiError(400, "forbidden_query", "Multi-statement tidak diizinkan.")
+        cur = self.db.conn().execute(sql)
+        if cur.description is None:
+            return {"columns": [], "rows": [], "affected": cur.rowcount}
+        cols = [d[0] for d in cur.description]
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        return {"columns": cols, "rows": rows}
+
+    def list_doc_folders(self, actor_name):
+        self._actor(actor_name)
+        root = self.storage.doc_root
+        folders = []
+        if root.is_dir():
+            for p in sorted(root.iterdir()):
+                if p.is_dir():
+                    folders.append(p.name)
+        return folders
+
+    def list_doc_tree(self, actor_name):
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        root = self.storage.doc_root
+        registered = {}
+        for row in self.db.conn().execute("SELECT * FROM documents").fetchall():
+            registered[row["nas_path"]] = row
+
+        def scan(dirpath, rel):
+            children = []
+            try:
+                entries = sorted(dirpath.iterdir(),
+                                 key=lambda p: (not p.is_dir(), p.name.lower()))
+            except OSError:
+                return children
+            for p in entries:
+                r = (rel + "/" + p.name) if rel else p.name
+                if p.is_dir():
+                    children.append({
+                        "name": p.name, "type": "folder", "path": r,
+                        "children": scan(p, r),
+                    })
+                else:
+                    info = {"name": p.name, "type": "file", "path": r,
+                            "size": p.stat().st_size}
+                    d = registered.get(r)
+                    if d is not None:
+                        info["doc_code"] = d["doc_code"]
+                        info["status"] = d["status"]
+                    children.append(info)
+            return children
+
+        return {"name": root.name or "DOC-CONTROL", "type": "folder",
+                "path": "", "children": scan(root, "")}
+
+    # --------------------------------------------------------------- auth
+    def session_user(self, token):
+        if not token:
+            return None
+        row = self.db.conn().execute(
+            "SELECT username, expires_at FROM sessions WHERE token = ?", (token,)).fetchone()
+        if row is None:
+            return None
+        if row["expires_at"] < clock.iso(self.now()):
+            try:
+                self.db.conn().execute("DELETE FROM sessions WHERE token = ?", (token,))
+                self.db.conn().commit()
+            except Exception:
+                pass
+            return None
+        return row["username"]
+
+    def login(self, username, password):
+        username = (username or "").strip()
+        if not username or password is None:
+            raise ApiError(400, "invalid_input", "Username dan password wajib diisi.")
+        row = self.db.conn().execute(
+            "SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        if row is None or not row["active"]:
+            raise ApiError(401, "invalid_credentials", "Username atau password salah.")
+        if not _verify_password(password, row["password_hash"]):
+            raise ApiError(401, "invalid_credentials", "Username atau password salah.")
+        token = secrets.token_urlsafe(32)
+        now = clock.iso(self.now())
+        expires = clock.iso(clock.plus_hours(self.now(), 24 * 7))
+        self.db.conn().execute(
+            "INSERT INTO sessions (token, username, created_at, expires_at) VALUES (?,?,?,?)",
+            (token, username, now, expires))
+        self.db.conn().commit()
+        self._audit(self.db.conn(), username, "auth.login", "session", token[:8], {})
+        return {"token": token, "expires_at": expires,
+                "user": self._user_payload(username)}
+
+    def logout(self, token):
+        if token:
+            self.db.conn().execute("DELETE FROM sessions WHERE token = ?", (token,))
+            self.db.conn().commit()
+        return {"ok": True}
+
+    def list_users(self, actor_name=None):
+        if actor_name:
+            try:
+                actor = self._actor(actor_name)
+            except Exception:
+                actor = None
+        else:
+            actor = None
+        if actor is not None and actor["role"] == "ADMIN":
+            rows = self.db.conn().execute(
+                "SELECT username, display_name, email, role, active, created_at"
+                " FROM users ORDER BY username").fetchall()
+            return [dict(row) for row in rows]
+        rows = self.db.conn().execute(
+            "SELECT username, display_name, role FROM users WHERE active = 1"
+            " ORDER BY username").fetchall()
+        return [dict(row) for row in rows]
+
+    def create_user(self, actor_name, username, display_name, email=None, role="USER",
+                    password=None):
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        username = (username or "").strip()
+        display_name = (display_name or "").strip()
+        if not username or not display_name:
+            raise ValueError("username dan nama wajib diisi.")
+        if role not in ("USER", "DOC_CONTROL", "ADMIN"):
+            raise ValueError("Peran tidak valid.")
+        if self.db.conn().execute(
+                "SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+            raise ValueError("Username sudah dipakai.")
+        now = clock.iso(self.now())
+        pwd_hash = _hash_password(password if password else "password123")
+        self.db.conn().execute(
+            "INSERT INTO users (username, display_name, email, role, active, password_hash, created_at)"
+            " VALUES (?,?,?,?,1,?,?)",
+            (username, display_name, email, role, pwd_hash, now))
+        self.db.conn().commit()
+        self._audit(self.db.conn(), actor["username"], "USER_CREATE", "user", username,
+                    {"role": role})
+        return self._user_payload(username)
+
+    def update_user(self, actor_name, username, display_name=None, email=None,
+                    role=None, active=None, password=None):
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        row = self.db.conn().execute(
+            "SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        if row is None:
+            raise ValueError("Pengguna tidak ditemukan.")
+        if display_name is not None:
+            display_name = display_name.strip()
+            if not display_name:
+                raise ValueError("Nama wajib diisi.")
+        if role is not None and role not in ("USER", "DOC_CONTROL", "ADMIN"):
+            raise ValueError("Peran tidak valid.")
+        fields = []
+        args = []
+        if display_name is not None:
+            fields.append("display_name = ?"); args.append(display_name)
+        if email is not None:
+            fields.append("email = ?"); args.append(email)
+        if role is not None:
+            fields.append("role = ?"); args.append(role)
+        if active is not None:
+            fields.append("active = ?"); args.append(1 if active else 0)
+        if password:
+            fields.append("password_hash = ?"); args.append(_hash_password(password))
+        if not fields:
+            return self._user_payload(username)
+        args.append(username)
+        self.db.conn().execute(
+            "UPDATE users SET " + ", ".join(fields) + " WHERE username = ?",
+            args)
+        self.db.conn().commit()
+        self._audit(self.db.conn(), actor["username"], "USER_UPDATE", "user", username,
+                    {"role": role, "active": active})
+        return self._user_payload(username)
+
+    def delete_user(self, actor_name, username):
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        if username == actor["username"]:
+            raise ValueError("Tidak bisa menghapus akun sendiri.")
+        row = self.db.conn().execute(
+            "SELECT 1 FROM users WHERE username = ?", (username,)).fetchone()
+        if row is None:
+            raise ValueError("Pengguna tidak ditemukan.")
+        try:
+            self.db.conn().execute("DELETE FROM users WHERE username = ?", (username,))
+            self.db.conn().commit()
+        except Exception as e:
+            raise ValueError("Pengguna tidak bisa dihapus (masih dipakai di transaksi). Nonaktifkan saja.")
+        self._audit(self.db.conn(), actor["username"], "USER_DELETE", "user", username, {})
+        return {"username": username, "deleted": True}
+
+    def _user_payload(self, username):
+        row = self.db.conn().execute(
+            "SELECT username, display_name, email, role, active, created_at"
+            " FROM users WHERE username = ?", (username,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_documents(self, actor_name, query=None):
+        self._actor(actor_name)
+        sql = "SELECT * FROM documents"
+        args = []
+        if query:
+            sql += " WHERE doc_code LIKE ? OR title LIKE ? OR department LIKE ?"
+            like = f"%{query}%"
+            args = [like, like, like]
+        sql += " ORDER BY doc_code"
+        rows = self.db.conn().execute(sql, args).fetchall()
+        result = []
+        for row in rows:
+            # Hanya tampilkan dokumen yang file-nya benar-benar ada di root
+            # DOC-CONTROL, supaya daftar selalu sesuai dengan kondisi root.
+            try:
+                self.storage.source_path(row["nas_path"])
+            except Exception:
+                continue
+            result.append(self._document_payload(row))
+        return result
+
+    def list_requests(self, actor_name, scope="mine"):
+        actor = self._actor(actor_name)
+        sql = ("SELECT r.*, d.doc_code, d.title,"
+               " t.id AS token_id, t.expires_at AS token_expires_at, t.uses AS token_uses,"
+               " t.used_at AS token_used_at, t.revoked_at AS token_revoked_at"
+               " FROM requests r JOIN documents d ON d.id = r.document_id"
+               " LEFT JOIN tokens t ON t.request_id = r.id")
+        args = []
+        if scope == "mine":
+            sql += " WHERE r.requester = ?"
+            args = [actor["username"]]
+        elif scope == "pending":
+            self._need(actor, "DOC_CONTROL", "ADMIN")
+            sql += " WHERE r.status = 'PENDING'"
+        elif scope == "all":
+            self._need(actor, "DOC_CONTROL", "ADMIN")
+        else:
+            raise ApiError(400, "invalid_input", "scope harus mine, pending, atau all.")
+        sql += " ORDER BY r.id DESC"
+        rows = self.db.conn().execute(sql, args).fetchall()
+        return [self._request_payload(row) for row in rows]
+
+    def list_checkouts(self, actor_name, scope="mine"):
+        actor = self._actor(actor_name)
+        sql = ("SELECT c.*, d.doc_code, d.title FROM checkouts c"
+               " JOIN documents d ON d.id = c.document_id")
+        args = []
+        if scope == "mine":
+            sql += " WHERE c.username = ?"
+            args = [actor["username"]]
+        elif scope == "active":
+            self._need(actor, "DOC_CONTROL", "ADMIN")
+            sql += " WHERE c.status = 'ACTIVE'"
+        elif scope == "all":
+            self._need(actor, "DOC_CONTROL", "ADMIN")
+        else:
+            raise ApiError(400, "invalid_input", "scope harus mine, active, atau all.")
+        sql += " ORDER BY c.id DESC"
+        rows = self.db.conn().execute(sql, args).fetchall()
+        return [self._checkout_payload(row) for row in rows]
+
+    def list_tokens(self, actor_name, scope="unused"):
+        actor = self._actor(actor_name)
+        scope = (scope or "unused").lower()
+        if scope in ("mine",):
+            where = " WHERE r.requester = ?"
+            args = [actor["username"]]
+        else:
+            self._need(actor, "DOC_CONTROL", "ADMIN")
+            if scope in ("unused", "approved", "pending", "pending_redeem", "active"):
+                where = " WHERE r.status = 'APPROVED' AND t.used_at IS NULL AND t.revoked_at IS NULL"
+                args = []
+            elif scope in ("used", "redeemed"):
+                where = " WHERE t.used_at IS NOT NULL"
+                args = []
+            elif scope in ("expired",):
+                where = (" WHERE r.status = 'APPROVED' AND t.used_at IS NULL"
+                         " AND t.expires_at < ?")
+                args = [clock.iso(self.now())]
+            elif scope in ("revoked",):
+                where = " WHERE t.revoked_at IS NOT NULL"
+                args = []
+            elif scope in ("all", "semua"):
+                where = ""
+                args = []
+            else:
+                where = " WHERE r.status = 'APPROVED' AND t.used_at IS NULL AND t.revoked_at IS NULL"
+                args = []
+        sql = ("SELECT t.id AS token_id, r.id AS request_id, r.document_id, d.doc_code, d.title,"
+               " r.requester, r.reason, r.duration_hours, r.status AS request_status,"
+               " t.token_plain AS token_plain, t.expires_at AS token_expires_at, t.uses AS token_uses, t.max_uses AS token_max_uses,"
+               " t.used_at AS token_used_at, t.revoked_at AS token_revoked_at, t.created_at AS token_created_at,"
+               " r.created_at AS request_created_at"
+               " FROM tokens t JOIN requests r ON r.id = t.request_id"
+               " JOIN documents d ON d.id = r.document_id" + where +
+               " ORDER BY t.id DESC")
+        rows = self.db.conn().execute(sql, args).fetchall()
+        result = []
+        for row in rows:
+            used = bool(row["token_used_at"])
+            result.append({
+                "id": row["token_id"],
+                "token_id": row["token_id"],
+                "request_id": row["request_id"],
+                "document_id": row["document_id"],
+                "doc_code": row["doc_code"],
+                "title": row["title"],
+                "requester": row["requester"],
+                "reason": row["reason"],
+                "duration_hours": row["duration_hours"],
+                "status": row["request_status"],
+                "request_status": row["request_status"],
+                "token_expires_at": row["token_expires_at"],
+                "expires_at": row["token_expires_at"],
+                "token_used_at": row["token_used_at"],
+                "used_at": row["token_used_at"],
+                "token_revoked_at": row["token_revoked_at"],
+                "revoked_at": row["token_revoked_at"],
+                "token_uses": row["token_uses"],
+                "uses": row["token_uses"],
+                "max_uses": row["token_max_uses"],
+                "used": used,
+                "unused": (not used and not row["token_revoked_at"]),
+                "token": row["token_plain"],
+                "created_at": row["token_created_at"],
+                "request_created_at": row["request_created_at"],
+            })
+        return result
+
+    def list_audit(self, actor_name, entity_id=None, limit=50):
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        limit = max(1, min(int(limit), 500))
+        sql = "SELECT * FROM audit_logs"
+        args = []
+        if entity_id is not None:
+            sql += " WHERE entity_id = ?"
+            args = [str(entity_id)]
+        sql += " ORDER BY id DESC LIMIT ?"
+        args.append(limit)
+        rows = self.db.conn().execute(sql, args).fetchall()
+        return [{
+            "id": row["id"],
+            "actor": row["actor"],
+            "action": row["action"],
+            "entity": row["entity"],
+            "entity_id": row["entity_id"],
+            "meta": json.loads(row["meta"]),
+            "created_at": row["created_at"],
+        } for row in rows]
+
+    # -------------------------------------------------------------- requests
+    def create_request(self, actor_name, doc_code, reason, duration_hours):
+        actor = self._actor(actor_name)
+        reason = (reason or "").strip()
+        if not reason:
+            raise ApiError(400, "invalid_input", "Alasan permintaan wajib diisi.")
+        if len(reason) > MAX_REASON_LEN:
+            raise ApiError(400, "invalid_input",
+                           f"Alasan maksimal {MAX_REASON_LEN} karakter.")
+        try:
+            duration = float(duration_hours)
+        except (TypeError, ValueError):
+            raise ApiError(400, "invalid_input", "duration_hours harus angka.")
+        if not 0 < duration <= MAX_DURATION_HOURS:
+            raise ApiError(400, "invalid_input",
+                           f"duration_hours harus antara 0 dan {MAX_DURATION_HOURS:g}.")
+
+        now_iso = clock.iso(self.now())
+        with self.db.write() as conn:
+            doc = self._document(conn, doc_code=doc_code)
+            duplicate = conn.execute(
+                "SELECT id FROM requests WHERE document_id = ? AND requester = ?"
+                " AND status IN ('PENDING', 'APPROVED')",
+                (doc["id"], actor["username"])).fetchone()
+            if duplicate:
+                raise ApiError(409, "duplicate_request",
+                               f"Anda sudah punya permintaan aktif (#{duplicate['id']}).")
+            cursor = conn.execute(
+                "INSERT INTO requests (document_id, requester, reason, duration_hours,"
+                " status, created_at) VALUES (?, ?, ?, ?, 'PENDING', ?)",
+                (doc["id"], actor["username"], reason, duration, now_iso))
+            request_id = cursor.lastrowid
+            self._audit(conn, actor["username"], "request.created", "request", request_id,
+                        {"doc_code": doc["doc_code"], "duration_hours": duration})
+            row = self._request(conn, request_id)
+        return self._request_payload(row)
+
+    def approve_request(self, actor_name, request_id, token_ttl_hours=None,
+                        note=None):
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        ttl = self.token_ttl_hours if token_ttl_hours in (None, "") else float(token_ttl_hours)
+        if not 0 < ttl <= MAX_DURATION_HOURS:
+            raise ApiError(400, "invalid_input",
+                           f"token_ttl_hours harus antara 0 dan {MAX_DURATION_HOURS:g}.")
+
+        now = self.now()
+        plain = new_token_plain()
+        expires_at = clock.iso(clock.plus_hours(now, ttl))
+        with self.db.write() as conn:
+            request = self._request(conn, request_id)
+            if request["status"] != "PENDING":
+                raise ApiError(409, "invalid_state",
+                               f"Permintaan berstatus {request['status']}, bukan PENDING.")
+            conn.execute(
+                "UPDATE requests SET status = 'APPROVED', reviewed_by = ?,"
+                " reviewed_at = ?, reviewer_note = ? WHERE id = ?",
+                (actor["username"], clock.iso(now), (note or "").strip() or None,
+                 request_id))
+            conn.execute(
+                "INSERT INTO tokens (request_id, token_hash, token_plain, expires_at, max_uses,"
+                " created_at) VALUES (?, ?, ?, ?, 1, ?)",
+                (request_id, hash_token(plain), plain, expires_at, clock.iso(now)))
+            # Token mentah TIDAK pernah masuk audit log.
+            self._audit(conn, actor["username"], "request.approved", "request", request_id,
+                        {"token_expires_at": expires_at})
+            row = self._request(conn, request_id)
+        payload = self._request_payload(row)
+        payload["token"] = plain
+        payload["token_expires_at"] = expires_at
+        return payload
+
+    def reject_request(self, actor_name, request_id, note=None):
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        note = (note or "").strip()
+        if not note:
+            raise ApiError(400, "invalid_input", "Alasan penolakan wajib diisi.")
+        with self.db.write() as conn:
+            request = self._request(conn, request_id)
+            if request["status"] != "PENDING":
+                raise ApiError(409, "invalid_state",
+                               f"Permintaan berstatus {request['status']}, bukan PENDING.")
+            conn.execute(
+                "UPDATE requests SET status = 'REJECTED', reviewed_by = ?,"
+                " reviewed_at = ?, reviewer_note = ? WHERE id = ?",
+                (actor["username"], clock.iso(self.now()), note, request_id))
+            self._audit(conn, actor["username"], "request.rejected", "request",
+                        request_id, {"note": note})
+            row = self._request(conn, request_id)
+        return self._request_payload(row)
+
+    # ----------------------------------------------------------------- token
+    def redeem(self, actor_name, token_plain):
+        """Tukar token jadi satu sesi checkout. Token langsung hangus."""
+        actor = self._actor(actor_name)
+        plain = (token_plain or "").strip().upper()
+        if not plain:
+            raise ApiError(400, "invalid_input", "Token wajib diisi.")
+        token_hash = hash_token(plain)
+        now = self.now()
+        now_iso = clock.iso(now)
+        work_path = None
+
+        with self.db.write() as conn:
+            token = conn.execute("SELECT * FROM tokens WHERE token_hash = ?",
+                                 (token_hash,)).fetchone()
+            if token is None:
+                raise ApiError(404, "token_not_found", "Token tidak valid.")
+            if token["revoked_at"]:
+                raise ApiError(410, "token_revoked", "Token sudah dicabut.")
+            if token["uses"] >= token["max_uses"] or token["used_at"]:
+                raise ApiError(410, "token_used", "Token sudah pernah dipakai.")
+            if token["expires_at"] < now_iso:
+                raise ApiError(410, "token_expired", "Token sudah kedaluwarsa.")
+
+            request = self._request(conn, token["request_id"])
+            if request["requester"] != actor["username"]:
+                raise ApiError(403, "forbidden", "Token ini bukan untuk Anda.")
+            if request["status"] != "APPROVED":
+                raise ApiError(409, "invalid_state",
+                               f"Permintaan berstatus {request['status']}.")
+            if request["doc_status"] != "AVAILABLE":
+                raise ApiError(409, "document_locked",
+                               "Dokumen sedang di-checkout oleh user lain.")
+
+            doc = self._document(conn, doc_id=request["document_id"])
+            ticket = "TK-" + secrets.token_hex(4).upper()
+            try:
+                work_path, base_hash = self.storage.copy_out(
+                    doc["nas_path"], actor["username"], ticket)
+                if base_hash != doc["current_hash"]:
+                    raise ApiError(409, "document_changed",
+                                   "Isi dokumen berubah saat checkout. Coba lagi.")
+                cursor = conn.execute(
+                    "INSERT INTO checkouts (request_id, document_id, username,"
+                    " work_path, base_hash, checked_out_at, expires_at, status)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE')",
+                    (request["id"], doc["id"], actor["username"], work_path,
+                     base_hash, now_iso,
+                     clock.iso(clock.plus_hours(now, request["duration_hours"]))))
+            except sqlite3.IntegrityError:
+                if work_path:
+                    self.storage.drop_workdir(work_path)
+                raise ApiError(409, "document_locked",
+                               "Dokumen baru saja di-checkout user lain.")
+            except BaseException:
+                if work_path:
+                    self.storage.drop_workdir(work_path)
+                raise
+
+            checkout_id = cursor.lastrowid
+            conn.execute("UPDATE documents SET status = 'CHECKED_OUT' WHERE id = ?",
+                         (doc["id"],))
+            conn.execute("UPDATE tokens SET uses = uses + 1, used_at = ? WHERE id = ?",
+                         (now_iso, token["id"]))
+            conn.execute("UPDATE requests SET status = 'REDEEMED' WHERE id = ?",
+                         (request["id"],))
+            self._audit(conn, actor["username"], "checkout.redeemed", "checkout",
+                        checkout_id, {"doc_code": doc["doc_code"],
+                                      "work_path": work_path})
+            row = self._checkout(conn, checkout_id)
+
+        payload = self._checkout_payload(row)
+        payload["message"] = "Edit file di work_path, lalu submit lewat API."
+        return payload
+
+    # -------------------------------------------------------------- checkout
+    def submit(self, actor_name, checkout_id, note=None):
+        """Tulis balik hasil edit. Menolak kalau dokumen berubah di sisi NAS."""
+        actor = self._actor(actor_name)
+        now = self.now()
+        now_iso = clock.iso(now)
+        conflict = None
+        expired = None
+
+        with self.db.write() as conn:
+            checkout = self._checkout(conn, checkout_id)
+            if checkout["username"] != actor["username"]:
+                raise ApiError(403, "forbidden", "Checkout ini bukan milik Anda.")
+            if checkout["status"] != "ACTIVE":
+                raise ApiError(409, "invalid_state",
+                               f"Checkout berstatus {checkout['status']}.")
+            if checkout["expires_at"] < now_iso:
+                self._close(conn, checkout, "EXPIRED", "EXPIRED", now_iso, "system")
+                expired = True
+            else:
+                try:
+                    work_hash = self.storage.work_hash(checkout["work_path"])
+                    source_hash = self.storage.source_hash(checkout["nas_path"])
+                except StorageError as exc:
+                    raise ApiError(409, "storage_error", str(exc))
+
+                if source_hash != checkout["base_hash"]:
+                    conflict_path = self.storage.archive_conflict(
+                        checkout["work_path"], checkout["id"])
+                    self.storage.drop_workdir(checkout["work_path"])
+                    self._close(conn, checkout, "CONFLICT", "CONFLICT", now_iso,
+                                actor["username"],
+                                extra={"conflict_copy": conflict_path,
+                                       "expected_hash": checkout["base_hash"],
+                                       "actual_hash": source_hash})
+                    conflict = {"conflict_copy": conflict_path,
+                                "actual_hash": source_hash}
+                else:
+                    snapshot = self.storage.snapshot(
+                        checkout["nas_path"], checkout["document_id"],
+                        checkout["base_hash"], now_iso)
+                    new_hash = self.storage.write_back(
+                        checkout["work_path"], checkout["nas_path"])
+                    self.storage.drop_workdir(checkout["work_path"])
+                    conn.execute(
+                        "UPDATE documents SET current_hash = ?, status = 'AVAILABLE'"
+                        " WHERE id = ?", (new_hash, checkout["document_id"]))
+                    conn.execute(
+                        "UPDATE checkouts SET status = 'SUBMITTED', closed_at = ?"
+                        " WHERE id = ?", (now_iso, checkout_id))
+                    conn.execute(
+                        "UPDATE requests SET status = 'CHECKED_IN' WHERE id = ?",
+                        (checkout["request_id"],))
+                    self._audit(conn, actor["username"], "checkout.submitted",
+                                "checkout", checkout_id,
+                                {"doc_code": checkout["doc_code"],
+                                 "work_hash": work_hash, "new_hash": new_hash,
+                                 "snapshot": snapshot,
+                                 "note": (note or "").strip() or None})
+                    row = self._checkout(conn, checkout_id)
+
+        if expired:
+            raise ApiError(410, "checkout_expired",
+                           "Sesi edit kedaluwarsa; hasil edit diarsipkan dan tidak"
+                           " ditulis ke dokumen. Ajukan permintaan baru.")
+        if conflict:
+            raise ApiError(409, "conflict",
+                           "Dokumen sudah diubah di DOC-CONTROL selama sesi edit."
+                           " Submit dibatalkan; file Anda disimpan sebagai conflict"
+                           " copy untuk diperiksa.",
+                           {"conflict_copy": conflict["conflict_copy"]})
+        payload = self._checkout_payload(row)
+        payload["message"] = "Submit berhasil. Token sesi ini sudah tidak berlaku."
+        return payload
+
+    
+
+    def cancel(self, actor_name, checkout_id):
+        actor = self._actor(actor_name)
+        now_iso = clock.iso(self.now())
+        with self.db.write() as conn:
+            checkout = self._checkout(conn, checkout_id)
+            if checkout["username"] != actor["username"]:
+                raise ApiError(403, "forbidden", "Checkout ini bukan milik Anda.")
+            if checkout["status"] != "ACTIVE":
+                raise ApiError(409, "invalid_state",
+                               f"Checkout berstatus {checkout['status']}.")
+            self._close(conn, checkout, "CANCELLED", "CANCELLED", now_iso,
+                        actor["username"])
+            row = self._checkout(conn, checkout_id)
+        return self._checkout_payload(row)
+
+    def revoke(self, actor_name, checkout_id, note=None):
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        now_iso = clock.iso(self.now())
+        with self.db.write() as conn:
+            checkout = self._checkout(conn, checkout_id)
+            if checkout["status"] != "ACTIVE":
+                raise ApiError(409, "invalid_state",
+                               f"Checkout berstatus {checkout['status']}.")
+            self._close(conn, checkout, "REVOKED", "CANCELLED", now_iso,
+                        actor["username"], extra={"revoked": True})
+            row = self._checkout(conn, checkout_id)
+        return self._checkout_payload(row)
+
+    def _close(self, conn, checkout, status, request_status, now_iso, actor,
+               extra=None):
+        archived = self.storage.archive_workdir(checkout["work_path"],
+                                                status.lower())
+        conn.execute("UPDATE checkouts SET status = ?, closed_at = ? WHERE id = ?",
+                     (status, now_iso, checkout["id"]))
+        conn.execute("UPDATE documents SET status = 'AVAILABLE' WHERE id = ?",
+                     (checkout["document_id"],))
+        conn.execute("UPDATE requests SET status = ? WHERE id = ?",
+                     (request_status, checkout["request_id"]))
+        meta = {"doc_code": checkout["doc_code"], "archived_to": archived}
+        meta.update(extra or {})
+        self._audit(conn, actor, f"checkout.{status.lower()}", "checkout",
+                    checkout["id"], meta)
+
+    # ----------------------------------------------------------- maintenance
+    def expire_due(self, now=None):
+        """Dipanggil worker: tutup checkout yang lewat masa berlaku."""
+        now = now or self.now()
+        now_iso = clock.iso(now)
+        expired = []
+        with self.db.write() as conn:
+            rows = conn.execute(
+                "SELECT c.*, d.doc_code, d.title, d.nas_path, d.status AS doc_status,"
+                " d.current_hash AS doc_hash FROM checkouts c"
+                " JOIN documents d ON d.id = c.document_id"
+                " WHERE c.status = 'ACTIVE' AND c.expires_at < ?",
+                (now_iso,)).fetchall()
+            for checkout in rows:
+                self._close(conn, checkout, "EXPIRED", "EXPIRED", now_iso, "system")
+                expired.append({"checkout_id": checkout["id"],
+                                "doc_code": checkout["doc_code"],
+                                "username": checkout["username"]})
+        return expired

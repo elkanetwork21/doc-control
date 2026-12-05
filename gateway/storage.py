@@ -1,0 +1,180 @@
+"""Lapisan penyimpanan.
+
+Meniru dua share NAS:
+  doc_root       -> DOC-CONTROL : file otoritatif (user: read-only, service: RW)
+  work_root      -> WORK-AREA   : <user>/<ticket>/<file> (user: RW)
+
+Plus dua area internal milik service account:
+  versions_root  -> snapshot sebelum file otoritatif ditimpa
+  conflicts_root -> file user yang tidak bisa ditulis balik karena konflik
+
+Di server asli, class ini cukup diarahkan ke mount point SMB/bind-mount;
+tidak ada perubahan logika.
+"""
+import hashlib
+import os
+import shutil
+from pathlib import Path
+
+from .errors import StorageError
+
+CHUNK = 1024 * 1024
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(CHUNK), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_join(root, relative):
+    """Cegah path traversal: hasil resolve harus tetap di dalam root."""
+    root = Path(root).resolve()
+    candidate = (root / relative).resolve()
+    if candidate != root and root not in candidate.parents:
+        raise StorageError(f"Path di luar area yang diizinkan: {relative}")
+    return candidate
+
+
+def _ticket(name):
+    return name.replace("/", "_").replace("\\", "_")
+
+
+class Storage:
+    def __init__(self, doc_root, work_root, versions_root, conflicts_root,
+                 archive_root, staging_root=None):
+        self.doc_root = Path(doc_root).resolve()
+        self.work_root = Path(work_root).resolve()
+        self.versions_root = Path(versions_root).resolve()
+        self.conflicts_root = Path(conflicts_root).resolve()
+        self.archive_root = Path(archive_root).resolve()
+        if staging_root is None:
+            staging_root = self.doc_root.parent / "internal" / "uploads"
+        self.staging_root = Path(staging_root).resolve()
+        for root in (self.doc_root, self.work_root, self.versions_root,
+                     self.conflicts_root, self.archive_root, self.staging_root):
+            root.mkdir(parents=True, exist_ok=True)
+
+    # ----- DOC-CONTROL -------------------------------------------------
+    def source_path(self, nas_path):
+        path = _safe_join(self.doc_root, nas_path)
+        if not path.is_file():
+            raise StorageError(f"File tidak ditemukan di DOC-CONTROL: {nas_path}")
+        return path
+
+    def source_hash(self, nas_path):
+        return sha256_file(self.source_path(nas_path))
+
+    # ----- UPLOAD STAGING ---------------------------------------------
+    def save_upload(self, filename, content):
+        """Simpan file yang diunggah ke area staging. Return relative path."""
+        import uuid
+        safe = _sanitize_filename(filename)
+        if not safe:
+            raise StorageError("Nama file tidak valid.")
+        staging_name = "%s__%s" % (uuid.uuid4().hex[:12], safe)
+        target = _safe_join(self.staging_root, staging_name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        return staging_name
+
+    def staging_file(self, relative):
+        return _safe_join(self.staging_root, relative)
+
+    def move_upload_to_doc(self, staging_relative, nas_path):
+        source = _safe_join(self.staging_root, staging_relative)
+        if not source.is_file():
+            raise StorageError("File staging tidak ditemukan.")
+        target = _safe_join(self.doc_root, nas_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        import shutil
+        shutil.move(str(source), str(target))
+        return target
+
+    def drop_staging(self, staging_relative):
+        path = _safe_join(self.staging_root, staging_relative)
+        try:
+            path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    # ----- WORK-AREA ---------------------------------------------------
+    def work_file(self, work_path):
+        return _safe_join(self.work_root, work_path)
+
+    def copy_out(self, nas_path, username, ticket):
+        """Salin file otoritatif ke area kerja user. Return (work_path, hash)."""
+        source = self.source_path(nas_path)
+        target_dir = _safe_join(self.work_root, f"{username}/{_ticket(ticket)}")
+        if target_dir.exists():
+            raise StorageError(f"Folder kerja sudah ada: {work_path_str(username, ticket)}")
+        target_dir.mkdir(parents=True)
+        target = target_dir / source.name
+        shutil.copy2(source, target)
+        return str(Path(username) / _ticket(ticket) / source.name), sha256_file(target)
+
+    def work_hash(self, work_path):
+        path = self.work_file(work_path)
+        if not path.is_file():
+            raise StorageError("File kerja tidak ditemukan.")
+        return sha256_file(path)
+
+    # ----- VERSI & KONFLIK ---------------------------------------------
+    def snapshot(self, nas_path, document_id, old_hash, now_iso):
+        source = self.source_path(nas_path)
+        target_dir = self.versions_root / str(document_id)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        stamp = now_iso.replace(":", "").replace("-", "").replace(".", "")
+        target = target_dir / f"{stamp}_{old_hash[:12]}__{source.name}"
+        shutil.copy2(source, target)
+        return str(target)
+
+    def archive_conflict(self, work_path, checkout_id):
+        source = self.work_file(work_path)
+        target_dir = self.conflicts_root / str(checkout_id)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / source.name
+        shutil.copy2(source, target)
+        return str(target)
+
+    def write_back(self, work_path, nas_path):
+        source = self.work_file(work_path)
+        target = self.source_path(nas_path)
+        # copy ke temporary lalu rename: file otoritatif tidak pernah setengah tertulis
+        tmp = target.with_name(target.name + ".gw-tmp")
+        shutil.copy2(source, tmp)
+        os.replace(tmp, target)
+        return sha256_file(target)
+
+    def drop_workdir(self, work_path):
+        path = self.work_file(work_path)
+        shutil.rmtree(path.parent, ignore_errors=True)
+
+    def archive_workdir(self, work_path, reason):
+        path = self.work_file(work_path)
+        if not path.parent.exists():
+            return None
+        target = self.archive_root / f"{reason}_{path.parent.name}"
+        counter = 1
+        while target.exists():
+            counter += 1
+            target = self.archive_root / f"{reason}_{path.parent.name}_{counter}"
+        shutil.move(str(path.parent), str(target))
+        return str(target)
+
+
+def _sanitize_filename(name):
+    name = (name or "").strip().replace("\\", "/").split("/")[-1]
+    # buang karakter berbahaya
+    import re as _re
+    name = _re.sub(r"[^A-Za-z0-9._ -]", "_", name)
+    name = name.strip(" .")
+    if not name or name in (".", ".."):
+        return ""
+    return name
+
+
+def work_path_str(username, ticket):
+    return str(Path(username) / _ticket(ticket))

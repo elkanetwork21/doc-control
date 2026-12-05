@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Masuk — Gateway Edit Dokumen</title>
+<script>
+  (function () {
+    var m = location.pathname.match(/\/(?:index\.html|user(?:\.html)?|doc-control(?:\.html)?|administrator(?:\.html)?|login(?:\.html)?)?\/?$/);
+    var base = m ? location.pathname.slice(0, m.index) : location.pathname;
+    if (base.charAt(base.length - 1) !== "/") base += "/";
+    document.write('<base href="' + base + '">');
+  })();
+</script>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1d4ed8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="EditGW">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  body.login-page {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background:
+      radial-gradient(1200px 600px at 10% -10%, #dbeafe 0%, transparent 60%),
+      radial-gradient(1000px 500px at 110% 110%, #ccfbf1 0%, transparent 60%),
+      linear-gradient(180deg, #f7f9fc 0%, #eef2f7 100%);
+    padding: 24px;
+  }
+  .login-shell {
+    width: 100%;
+    max-width: 420px;
+    display: grid;
+    gap: 18px;
+  }
+  .login-brand {
+    display: flex; align-items: center; gap: 12px;
+    justify-content: center;
+  }
+  .login-brand .mark {
+    width: 44px; height: 44px; border-radius: 12px;
+    background: linear-gradient(140deg, #2563eb, #0f766e);
+    color: #fff; display: grid; place-items: center;
+    font-weight: 800; font-size: 18px;
+    box-shadow: 0 10px 24px -10px rgba(37, 99, 235, .55);
+  }
+  .login-brand .text { display: grid; gap: 2px; }
+  .login-brand .text b { font-size: 18px; letter-spacing: -.01em; }
+  .login-brand .text span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .login-card {
+    background: rgba(255,255,255,.9);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 26px 24px 22px;
+    box-shadow: 0 24px 60px -28px rgba(16, 24, 40, .35);
+    display: grid; gap: 14px;
+  }
+  .login-card h1 { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+  .login-card .lead { color: var(--muted); font-size: 13px; }
+  .login-card .field { margin-bottom: 0; }
+  .login-card input { padding: 11px 12px; font-size: 14px; }
+  .login-card .submit { width: 100%; padding: 11px 14px; font-size: 14px; font-weight: 650; border-radius: 10px; }
+  .login-foot { text-align: center; font-size: 12px; color: var(--muted); }
+  .login-foot code { font-family: var(--mono); }
+</style>
+</head>
+<body class="login-page">
+  <div class="login-shell">
+    <div class="login-brand">
+      <span class="mark">EG</span>
+      <div class="text">
+        <b>Gateway Edit Dokumen</b>
+        <span>Masuk ke sistem</span>
+      </div>
+    </div>
+
+    <div class="login-card">
+      <div>
+        <h1>Selamat datang</h1>
+        <p class="lead">Masuk dengan akun Anda untuk melanjutkan ke ruang kerja.</p>
+      </div>
+      <form id="loginForm">
+        <label class="field"><span>Username</span>
+          <input id="username" autocomplete="username" required placeholder="mis. it"></label>
+        <label class="field"><span>Password</span>
+          <input id="password" type="password" autocomplete="current-password" required placeholder="••••••••"></label>
+        <p class="dialog-error" id="loginError" hidden></p>
+        <button class="btn primary submit" type="submit">Masuk</button>
+      </form>
+      <p class="login-foot">
+        Demo: password default semua akun adalah <code>password123</code>.
+      </p>
+    </div>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/pwa-install.js"></script>
+  <script>
+  (async function () {
+    try {
+      const res = await api("api/me");
+      const role = res.user && res.user.role;
+      const page = role === "ADMIN" ? "administrator" : role === "DOC_CONTROL" ? "doc-control" : "user";
+      location.replace(page + location.search);
+      return;
+    } catch (e) { /* belum login */ }
+
+    document.getElementById("loginForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const err = document.getElementById("loginError");
+      err.hidden = true;
+      try {
+        const data = await api("api/login", {
+          method: "POST",
+          body: {
+            username: document.getElementById("username").value.trim(),
+            password: document.getElementById("password").value,
+          },
+        });
+        localStorage.setItem("editgw.token", data.token);
+        App.token = data.token;
+        const role = data.user.role;
+        const page = role === "ADMIN" ? "administrator" : role === "DOC_CONTROL" ? "doc-control" : "user";
+        location.replace(page + location.search);
+      } catch (e) {
+        err.textContent = e.message || "Gagal masuk.";
+        err.hidden = false;
+      }
+    });
+  })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ruang Pegawai — Gateway Edit Dokumen</title>
+<script>
+  (function () {
+        var m = location.pathname.match(/\/(?:index\.html|user(?:\.html)?|doc-control(?:\.html)?|administrator(?:\.html)?|login(?:\.html)?)?\/?$/);
+    var base = m ? location.pathname.slice(0, m.index) : location.pathname;
+    if (base.charAt(base.length - 1) !== "/") base += "/";
+    document.write('<base href="' + base + '">');
+  })();
+</script>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1d4ed8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="EditGW">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="index.html">
+    <span class="brand-mark">EG</span>
+    <span class="brand-text"><b>Gateway Edit Dokumen</b><span>Ruang pegawai</span></span>
+  </a>
+  <span class="role-pill" id="rolePill">Pegawai</span>
+  <span class="spacer"></span>
+  <span class="who" id="whoami">—</span>
+  <button class="btn ghost sm" type="button" id="logoutBtn">Keluar</button>
+  <button class="btn ghost sm" id="refreshBtn">Muat ulang</button>
+  <button class="btn ghost sm hide" type="button" data-pwa-install>Pasang app</button>
+  <a class="btn ghost sm" href="index.html">Ganti peran</a>
+</header>
+
+<div class="app-shell">
+  <aside class="sidebar" aria-label="Navigasi">
+    <div class="sidebar-title">Menu</div>
+    <nav class="sidebar-nav">
+      <a href="#ringkasan" data-view="ringkasan" class="sidebar-link">Ringkasan</a>
+      <a href="#dokumen" data-view="dokumen" class="sidebar-link">Dokumen</a>
+      <a href="#sesi" data-view="sesi" class="sidebar-link">Sesi edit</a>
+      <a href="#redeem" data-view="redeem" class="sidebar-link">Tukar token</a>
+      <a href="#unggah" data-view="unggah" class="sidebar-link">Unggah baru</a>
+      <a href="#unggah" data-view="unggah" class="sidebar-link">Status unggahan</a>
+      <a href="#riwayat" data-view="riwayat" class="sidebar-link">Riwayat</a>
+    </nav>
+  </aside>
+  <main class="wrap">
+  <div class="page-head">
+    <div>
+      <h1>Ruang pegawai</h1>
+      <p class="lead">
+        Dokumen di NAS tetap read-only. Ajukan izin edit, tukar token dari Dokumen Control,
+        lalu kerjakan salinan di work area dan submit lewat gateway.
+      </p>
+    </div>
+  </div>
+
+  <div class="kpis" id="kpis" data-view="ringkasan"></div>
+
+  <div class="grid-2">
+    <section class="card" data-view="dokumen">
+      <div class="card-head">
+        <h2>Dokumen</h2>
+        <span class="hint">read-only untuk pegawai</span>
+        <span class="spacer"></span>
+      </div>
+      <div class="toolbar" style="margin-bottom:10px">
+        <div class="seg" id="docFilters">
+          <button type="button" data-filter="ALL" class="is-on">Semua <span id="cAll">0</span></button>
+          <button type="button" data-filter="AVAILABLE">Tersedia <span id="cAvailable">0</span></button>
+          <button type="button" data-filter="CHECKED_OUT">Diedit <span id="cLocked">0</span></button>
+        </div>
+        <span class="spacer"></span>
+        <input id="docSearch" type="search" placeholder="Cari kode, judul, divisi…" aria-label="Cari dokumen">
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Dokumen</th><th>Divisi</th><th>Status</th><th class="right">Aksi</th></tr>
+          </thead>
+          <tbody id="docRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="stack">
+      <section class="card" data-view="sesi">
+        <div class="card-head">
+          <h2>Sesi edit saya</h2>
+          <span class="hint">buka langsung di Word/Excel</span>
+        </div>
+        <div id="sessions"></div>
+      </section>
+
+      <section class="card" data-view="redeem">
+        <div class="card-head">
+          <h2>Tukar token</h2>
+          <span class="hint">sekali pakai</span>
+        </div>
+        <form id="redeemForm">
+          <label class="field" for="tokenInput">
+            <span>Token dari Dokumen Control</span>
+            <input id="tokenInput" class="mono" placeholder="DC-XXXX-XXXX-XXXX"
+                   autocomplete="off" spellcheck="false"
+                   style="text-transform:uppercase;letter-spacing:.08em">
+          </label>
+          <button class="btn primary" type="submit" style="width:100%">Redeem token</button>
+          <p class="muted small" style="margin-top:9px">
+            Satu token hanya berlaku untuk satu sesi edit. Setelah redeem, Anda punya batas waktu
+            sesuai durasi yang disetujui untuk mengerjakan file salinan.
+          </p>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  <section class="card" data-view="unggah">
+    <div class="card-head">
+      <h2>Unggah dokumen baru</h2>
+      <span class="hint">perlu persetujuan Dokumen Control</span>
+    </div>
+    <form id="uploadForm">
+      <div class="grid-2" style="gap:10px">
+        <label class="field">
+          <span>File</span>
+          <input id="uploadFile" type="file" required>
+        </label>
+        <label class="field">
+          <span>Tipe dokumen</span>
+          <select id="uploadType" required></select>
+        </label>
+      </div>
+      <label class="field">
+        <span>Judul</span>
+        <input id="uploadTitle" placeholder="Judul dokumen (opsional)">
+      </label>
+      <label class="field">
+        <span>Alasan / keterangan</span>
+        <textarea id="uploadReason" rows="2" placeholder="Mengapa dokumen ini dibuat"></textarea>
+      </label>
+      <button class="btn primary" type="submit" style="width:100%">Unggah untuk persetujuan</button>
+    </form>
+    <div style="margin-top:12px">
+      <div class="card-head" style="padding:0"><h3 class="small">Permintaan unggahan saya</h3></div>
+      <div id="uploadList"></div>
+    </div>
+  </section>
+
+  <section class="card" data-view="riwayat">
+    <div class="card-head">
+      <h2>Riwayat permintaan</h2>
+      <span class="hint">status dan catatan reviewer</span>
+    </div>
+    <div id="requestHistory"></div>
+  </section>
+</main>
+</div>
+
+<dialog id="dlg"></dialog>
+
+<footer class="foot">
+  Pemisahan tampilan bukan pengganti otorisasi server. Semua aksi tetap diperiksa role di backend.
+</footer>
+
+<script src="assets/app.js"></script>
+<script src="assets/pwa-install.js"></script>
+<script src="assets/user.js"></script>
+</body>
+</html>

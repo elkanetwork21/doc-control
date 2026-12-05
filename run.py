@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Entry point POC gateway edit dokumen.
+
+Contoh:
+    python3 run.py --data-dir ./data --port 8080 --seed
+"""
+import argparse
+import os
+from pathlib import Path
+
+from gateway import seed as seed_module
+from gateway.db import Database
+from gateway.server import create_server
+from gateway.service import Gateway
+from gateway.storage import Storage
+from gateway.worker import ExpiryWorker
+
+
+def build_gateway(data_dir, token_ttl_hours=24.0):
+    data_dir = Path(data_dir).resolve()
+    db = Database(data_dir / "gateway.db")
+    storage = Storage(
+        doc_root=data_dir / "shares" / "DOC-CONTROL",
+        work_root=data_dir / "shares" / "WORK-AREA",
+        versions_root=data_dir / "internal" / "versions",
+        conflicts_root=data_dir / "internal" / "conflicts",
+        archive_root=data_dir / "internal" / "archive",
+    )
+    return Gateway(db, storage, token_ttl_hours=token_ttl_hours)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Gateway edit dokumen (POC)")
+    parser.add_argument("--data-dir", default="./data")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--token-ttl-hours", type=float, default=24.0)
+    parser.add_argument("--expiry-interval", type=int, default=60)
+    parser.add_argument("--seed", action="store_true",
+                        help="isi user + dokumen demo (idempoten)")
+    parser.add_argument("--reset-demo", action="store_true",
+                        help="kembalikan isi file demo ke versi awal")
+    parser.add_argument("--no-worker", action="store_true",
+                        help="jangan jalankan worker expiry")
+    parser.add_argument(
+        "--smb-base", default=os.environ.get("WORK_AREA_SMB", ""),
+        help=r"path SMB folder kerja, mis. \\NAS\WORK-AREA atau drive W: "
+             "(default; bisa juga diubah IT dari halaman /administrator)")
+    args = parser.parse_args()
+
+    gateway = build_gateway(args.data_dir, args.token_ttl_hours)
+    if args.seed:
+        seed_module.seed(gateway)
+    if args.reset_demo:
+        seed_module.reset_demo_files(gateway)
+
+    server = create_server(gateway, args.host, args.port,
+                           work_smb_base=args.smb_base or None)
+    host, port = server.server_address
+    print(f"Gateway jalan di http://{host}:{port}")
+    print(f"Data dir     : {Path(args.data_dir).resolve()}")
+    print(f"Work area SMB: {args.smb_base or '(belum diatur, lihat --smb-base)'}")
+    print("Actor demo   : budi (USER), sari (USER), dewi (DOC_CONTROL), it (ADMIN)")
+    print("Autentikasi  : header X-Actor (POC). Produksi: sesi DSM/LDAP.")
+
+    worker = None
+    if not args.no_worker:
+        worker = ExpiryWorker(gateway, args.expiry_interval)
+        worker.start()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nBerhenti.")
+    finally:
+        if worker:
+            worker.stop()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

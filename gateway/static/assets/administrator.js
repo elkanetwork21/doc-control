@@ -1,0 +1,631 @@
+/* Halaman Administrator (IT): kesehatan layanan, pengguna, transaksi, audit. */
+
+"use strict";
+
+const A = {
+  users: [],
+  docs: [],
+  requests: [],
+  tokens: [],
+  checkouts: [],
+  audit: [],
+  types: [],
+  dbTables: [],
+  health: { ok: null, latency: null, at: null, error: null },
+  reqStatus: "ALL",
+  coStatus: "ALL",
+  auditAction: "ALL",
+  auditActor: "",
+};
+
+async function load(quiet) {
+  try {
+    const results = await Promise.all([
+      api("api/users"),
+      api("api/documents"),
+      api("api/requests?scope=all"),
+      api("api/tokens?scope=unused"),
+      api("api/checkouts?scope=all"),
+      api("api/audit?limit=200"),
+      api("api/document-types?include_inactive=1"),
+      api("api/db/tables"),
+      checkHealth(),
+    ]);
+    A.users = results[0].users || [];
+    A.docs = results[1].documents || [];
+    A.requests = results[2].requests || [];
+    A.tokens = results[3].tokens || [];
+    A.checkouts = results[4].checkouts || [];
+    A.audit = results[5].audit || [];
+    A.types = results[6].document_types || [];
+    A.dbTables = (results[7].tables || []);
+    render();
+    populateDbTables();
+    loadDbTable();
+  } catch (err) {
+    if (!quiet) toast("Gagal memuat data: " + err.message, "err");
+  }
+}
+
+async function checkHealth() {
+  const started = performance.now();
+  try {
+    await api("api/health");
+    A.health = {
+      ok: true,
+      latency: Math.max(1, Math.round(performance.now() - started)),
+      at: new Date().toISOString(),
+      error: null,
+    };
+  } catch (err) {
+    A.health = {
+      ok: false,
+      latency: null,
+      at: new Date().toISOString(),
+      error: err.message,
+    };
+  }
+  renderHealth();
+}
+
+function render() {
+  renderKpis();
+  renderHealth();
+  renderHelper();
+  renderPaths();
+  renderUsers();
+  renderDocs();
+  renderTypes();
+  renderRequests();
+  renderUnusedTokens();
+  renderCheckouts();
+  renderAudit();
+  updateCountdowns();
+}
+
+/* -------------------------------------------------------------------- KPI */
+function renderKpis() {
+  const active = A.checkouts.filter((item) => item.status === "ACTIVE");
+  const online = A.health.ok === true;
+  document.getElementById("kpis").innerHTML =
+    kpi("Gateway", online ? "Online" : (A.health.ok === false ? "Offline" : "…"),
+      online ? A.health.latency + " ms respons" : "belum terhubung") +
+    kpi("Pengguna aktif", A.users.length, "akun terdaftar") +
+    kpi("Sesi edit aktif", active.length, "checkout berjalan") +
+    kpi("Entri audit", A.audit.length, "200 terakhir dimuat");
+}
+
+function renderHealth() {
+  const status = document.getElementById("healthStatus");
+  const latency = document.getElementById("healthLatency");
+  const time = document.getElementById("healthTime");
+  if (!status) return;
+  if (A.health.ok === true) {
+    status.innerHTML = '<span class="badge s-AVAILABLE"><i></i>Online</span>';
+    latency.textContent = A.health.latency + " ms";
+  } else if (A.health.ok === false) {
+    status.innerHTML = '<span class="badge s-CONFLICT"><i></i>Offline</span>';
+    latency.textContent = "—";
+  } else {
+    status.textContent = "memeriksa…";
+    latency.textContent = "—";
+  }
+  time.textContent = A.health.at ? fmtDate(A.health.at) : "—";
+}
+
+function renderHelper() {
+  const base = (App.config && App.config.work_smb_base) || "belum diset (installer akan menanyakan path)";
+  const label = document.getElementById("helperBase");
+  if (label) label.textContent = base;
+}
+
+// Isi kolom path dari server, tapi jangan menimpa yang sedang diketik.
+function renderPaths() {
+  const config = App.config || {};
+  [
+    ["docBase", config.doc_smb_base],
+    ["workBase", config.work_smb_base],
+  ].forEach(([id, value]) => {
+    const input = document.getElementById(id);
+    if (!input || input === document.activeElement) return;
+    input.value = value || "";
+  });
+}
+
+async function savePaths() {
+  const status = document.getElementById("pathStatus");
+  const button = document.getElementById("savePaths");
+  const doc = document.getElementById("docBase").value.trim();
+  const work = document.getElementById("workBase").value.trim();
+  button.disabled = true;
+  status.textContent = "Menyimpan…";
+  try {
+    await api("api/settings", {
+      method: "POST",
+      body: { doc_smb_base: doc, work_smb_base: work },
+    });
+    App.config = await api("api/config");
+    renderHelper();
+    renderPaths();
+    status.textContent = "Tersimpan. Unduh ulang installer di kanan supaya PC pegawai memakai path baru.";
+    toast("Path share disimpan.");
+    await load(true);
+  } catch (err) {
+    status.textContent = "Gagal menyimpan: " + (err.message || err);
+    toast("Gagal menyimpan path: " + err.message, "err");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------------ tables */
+function renderTypes() {
+  const tbody = document.getElementById("typeRows");
+  const count = document.getElementById("typeCount");
+  if (!tbody) return;
+  if (count) count.textContent = A.types.length + " tipe";
+  if (!A.types.length) {
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty">Belum ada tipe dokumen.</div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = A.types.map((t) => `
+    <tr>
+      <td class="mono">${esc(t.code)}</td>
+      <td>${esc(t.name)}</td>
+      <td class="cell-meta">${esc(t.description || "—")}</td>
+      <td>${t.active ? '<span class="badge s-AVAILABLE"><i></i>aktif</span>' : '<span class="badge s-EXPIRED"><i></i>nonaktif</span>'}</td>
+      <td class="right">
+        <button class="btn ghost sm" type="button" data-edit-type="${t.id}">Edit</button>
+        ${t.active ? `<button class="btn danger sm" type="button" data-del-type="${t.id}">Nonaktifkan</button>` : ""}
+      </td>
+    </tr>`).join("");
+}
+
+function openUserDialog(username) {
+  const user = username ? A.users.find((u) => u.username === username) : null;
+  const isEdit = !!user;
+  openDialog({
+    title: isEdit ? `Edit pengguna ${username}` : "Tambah pengguna",
+    confirm: isEdit ? "Simpan" : "Tambah",
+    fields: [
+      { name: "username", label: "Username", required: true, value: user ? user.username : "", readonly: isEdit },
+      { name: "display_name", label: "Nama lengkap", required: true, value: user ? (user.display_name || "") : "" },
+      { name: "email", label: "Email", value: user ? (user.email || "") : "" },
+      { name: "role", label: "Peran", type: "select", required: true,
+        options: [
+          { value: "USER", label: "USER (Pegawai)" },
+          { value: "DOC_CONTROL", label: "DOC_CONTROL (Dokumen Control)" },
+          { value: "ADMIN", label: "ADMIN (IT)" },
+        ],
+        value: user ? user.role : "USER" },
+      ...(isEdit ? [{ name: "active", label: "Aktif", type: "select", required: true,
+        options: [{ value: "1", label: "Aktif" }, { value: "0", label: "Nonaktif" }],
+        value: user.active ? "1" : "0" }] : []),
+    ],
+    onSubmit: async (values) => {
+      try {
+        if (isEdit) {
+          await api(`api/users/${encodeURIComponent(username)}/update`, {
+            method: "POST",
+            body: {
+              display_name: values.display_name,
+              email: values.email || null,
+              role: values.role,
+              active: values.active === "1",
+            },
+          });
+          toast("Pengguna diperbarui.", "ok");
+        } else {
+          await api("api/users", {
+            method: "POST",
+            body: {
+              username: values.username,
+              display_name: values.display_name,
+              email: values.email || null,
+              role: values.role,
+            },
+          });
+          toast("Pengguna ditambahkan.", "ok");
+        }
+        await load();
+      } catch (err) {
+        toast(err.message || "Gagal.", "err");
+        throw err;
+      }
+    },
+  });
+}
+
+function renderUsers() {
+  const total = A.users.length;
+  const active = A.users.filter((u) => u.active).length;
+  document.getElementById("userCount").textContent = `${active}/${total} aktif`;
+  document.getElementById("userRows").innerHTML = A.users.map((user) => `
+    <tr>
+      <td class="mono">${esc(user.username)}</td>
+      <td>${esc(user.display_name || "—")}</td>
+      <td>${esc(user.email || "—")}</td>
+      <td>${roleTag(user.role)}</td>
+      <td>${user.active ? '<span class="badge s-CHECKED_IN"><i></i>Aktif</span>' : '<span class="badge s-EXPIRED"><i></i>Nonaktif</span>'}</td>
+      <td class="right">
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn ghost sm" type="button" data-edit-user="${esc(user.username)}">Edit</button>
+          ${user.active
+            ? `<button class="btn ghost sm" type="button" data-toggle-user="${esc(user.username)}" data-active="0">Nonaktifkan</button>`
+            : `<button class="btn sm" type="button" data-toggle-user="${esc(user.username)}" data-active="1">Aktifkan</button>`}
+          <button class="btn danger sm" type="button" data-del-user="${esc(user.username)}">Hapus</button>
+        </div>
+      </td>
+    </tr>`).join("") || '<tr><td colspan="6"><div class="empty">Belum ada pengguna.</div></td></tr>';
+}
+
+function renderDocs() {
+  document.getElementById("docRows").innerHTML = A.docs.map((doc) => `
+    <tr>
+      <td>
+        <div class="cell-title mono">${esc(doc.doc_code)}</div>
+        <div class="cell-meta">${esc(doc.title)}</div>
+      </td>
+      <td>${esc(doc.department || "—")}</td>
+      <td>${badge(doc.status)}</td>
+      <td class="mono cell-meta">${esc(shortHash(doc.hash))}</td>
+    </tr>`).join("") || '<tr><td colspan="4"><div class="empty">Belum ada dokumen.</div></td></tr>';
+}
+
+function renderRequests() {
+  const rows = A.requests.filter((req) =>
+    A.reqStatus === "ALL" || req.status === A.reqStatus);
+  document.getElementById("reqRows").innerHTML = rows.map((req) => `
+    <tr>
+      <td class="mono">#${req.id}</td>
+      <td>
+        <div class="cell-title mono">${esc(req.doc_code)}</div>
+        <div class="cell-meta">${esc(req.title)}</div>
+      </td>
+      <td>${esc(req.requester)}</td>
+      <td>${badge(req.status)}</td>
+      <td class="cell-meta nowrap">${esc(fmtDate(req.created_at))}</td>
+      <td class="cell-meta prewrap">${req.reviewer_note ? esc(req.reviewer_note) : "—"}</td>
+    </tr>`).join("") || '<tr><td colspan="6"><div class="empty">Tidak ada permintaan yang cocok.</div></td></tr>';
+}
+
+function renderUnusedTokens() {
+  const tbody = document.getElementById("unusedTokenRows");
+  if (!tbody) return;
+  const count = document.getElementById("unusedTokenCount");
+  if (count) count.textContent = A.tokens.length ? (A.tokens.length + " token") : "";
+  if (!A.tokens.length) {
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty">Tidak ada token yang disetujui tapi belum digunakan.</div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = A.tokens.map((t) => `
+    <tr>
+      <td class="mono">#${t.request_id}</td>
+      <td>
+        <div class="cell-title mono">${esc(t.doc_code)}</div>
+        <div class="cell-meta">${esc(t.title || "")}</div>
+      </td>
+      <td>${esc(t.requester)}</td>
+      <td class="mono" style="word-break:break-all">${t.token ? esc(t.token) : '<span class="muted">—</span>'}</td>
+      <td class="nowrap">
+        <span class="countdown" data-expires="${esc(t.token_expires_at || "")}">—</span>
+        <div class="cell-meta">${esc(fmtDate(t.token_expires_at))}</div>
+      </td>
+      <td>
+        ${t.token ? `<button class="btn sm" type="button" data-copy="${esc(t.token)}">Salin</button>` : "—"}
+        ${badge("APPROVED")}
+      </td>
+    </tr>`).join("");
+}
+
+function renderCheckouts() {
+  const rows = A.checkouts.filter((item) =>
+    A.coStatus === "ALL" || item.status === A.coStatus);
+  document.getElementById("coRows").innerHTML = rows.map((item) => {
+    const expiry = item.status === "ACTIVE"
+      ? `<span class="countdown" data-expires="${esc(item.expires_at)}">—</span>`
+      : esc(fmtDate(item.expires_at));
+    return `
+      <tr>
+        <td class="mono">#${item.id}</td>
+        <td class="mono">${esc(item.doc_code)}</td>
+        <td>${esc(item.username)}</td>
+        <td>${badge(item.status)}</td>
+        <td class="nowrap">${expiry}</td>
+        <td class="mono cell-meta truncate" style="max-width:280px" title="${esc(item.work_path)}">${esc(item.work_path)}</td>
+      </tr>`;
+  }).join("") || '<tr><td colspan="6"><div class="empty">Tidak ada checkout yang cocok.</div></td></tr>';
+}
+
+function renderAuditActions() {
+  const select = document.getElementById("auditAction");
+  const actions = Array.from(new Set(A.audit.map((row) => row.action))).sort();
+  if (select.options.length - 1 === actions.length) return;
+  select.innerHTML = '<option value="ALL">Semua aksi</option>' +
+    actions.map((action) => `<option value="${esc(action)}">${esc(action)}</option>`).join("");
+  select.value = A.auditAction;
+}
+
+function filteredAudit() {
+  const actor = A.auditActor.toLowerCase();
+  return A.audit.filter((row) => {
+    if (A.auditAction !== "ALL" && row.action !== A.auditAction) return false;
+    if (actor && !String(row.actor).toLowerCase().includes(actor)) return false;
+    return true;
+  });
+}
+
+function renderAudit() {
+  renderAuditActions();
+  const rows = filteredAudit();
+  document.getElementById("auditCount").textContent = rows.length + " entri";
+  document.getElementById("auditRows").innerHTML = rows.map((row) => {
+    const meta = JSON.stringify(row.meta || {});
+    return `<tr>
+      <td class="cell-meta nowrap">${esc(fmtDate(row.created_at))}</td>
+      <td>${esc(row.actor)}</td>
+      <td class="mono nowrap">${esc(row.action)}</td>
+      <td class="mono nowrap">${esc(row.entity)}#${esc(row.entity_id)}</td>
+      <td class="mono cell-meta truncate" style="max-width:360px" title="${esc(meta)}">${esc(meta)}</td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="5"><div class="empty">Tidak ada entri audit yang cocok.</div></td></tr>';
+}
+
+/* -------------------------------------------------------------- activities */
+function expireSweep() {
+  openDialog({
+    title: "Jalankan expire sweep?",
+    desc: "Semua sesi edit yang lewat batas waktu akan ditutup dan file kerjanya diarsipkan. " +
+      "Dokumen terkait kembali tersedia. Worker menjalankan ini otomatis setiap menit.",
+    fields: [],
+    confirm: "Jalankan",
+    onSubmit: async () => {
+      const result = await api("api/maintenance/expire", { method: "POST", body: {} });
+      toast("Expire sweep selesai: " + result.expired.length + " sesi ditutup.");
+      await load(true);
+    },
+  });
+}
+
+function exportCsv() {
+  const rows = filteredAudit();
+  if (!rows.length) {
+    toast("Tidak ada data audit untuk diekspor.", "err");
+    return;
+  }
+  const header = ["waktu", "aktor", "aksi", "entitas", "entity_id", "meta"];
+  const lines = rows.map((row) => [
+    row.created_at,
+    row.actor,
+    row.action,
+    row.entity,
+    row.entity_id,
+    JSON.stringify(row.meta || {}),
+  ]);
+  const csv = [header].concat(lines).map((cols) =>
+    cols.map((value) => '"' + String(value).replace(/"/g, '""') + '"').join(",")
+  ).join("\r\n");
+  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "audit-gateway-" + new Date().toISOString().slice(0, 10) + ".csv";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast("Audit diekspor: " + rows.length + " entri.");
+}
+
+/* ------------------------------------------------------------------ wiring */
+document.getElementById("recheckBtn").addEventListener("click", async () => {
+  await checkHealth();
+  toast(A.health.ok ? "Gateway online (" + A.health.latency + " ms)." : "Gateway tidak merespons.", A.health.ok ? "ok" : "err");
+});
+
+document.getElementById("savePaths").addEventListener("click", savePaths);
+const addUserBtn = document.getElementById("addUserBtn");
+if (addUserBtn) {
+  addUserBtn.addEventListener("click", () => openUserDialog());
+}
+const userRowsEl = document.getElementById("userRows");
+if (userRowsEl) {
+  userRowsEl.addEventListener("click", async (event) => {
+    const editBtn = event.target.closest("[data-edit-user]");
+    if (editBtn) { openUserDialog(editBtn.getAttribute("data-edit-user")); return; }
+    const toggleBtn = event.target.closest("[data-toggle-user]");
+    if (toggleBtn) {
+      const username = toggleBtn.getAttribute("data-toggle-user");
+      const active = toggleBtn.getAttribute("data-active") === "1";
+      try {
+        await api(`api/users/${encodeURIComponent(username)}/update`, {
+          method: "POST",
+          body: { active: active },
+        });
+        toast(`Status ${username} diperbarui.`, "ok");
+        await load();
+      } catch (err) { toast(err.message || "Gagal.", "err"); }
+      return;
+    }
+    const delBtn = event.target.closest("[data-del-user]");
+    if (delBtn) {
+      const username = delBtn.getAttribute("data-del-user");
+      if (!confirm(`Hapus pengguna ${username}?`)) return;
+      try {
+        await api(`api/users/${encodeURIComponent(username)}/delete`, { method: "POST", body: {} });
+        toast(`${username} dihapus.`, "ok");
+        await load();
+      } catch (err) { toast(err.message || "Gagal.", "err"); }
+      return;
+    }
+  });
+}
+
+document.getElementById("expireBtn").addEventListener("click", expireSweep);
+document.getElementById("exportBtn").addEventListener("click", exportCsv);
+
+document.getElementById("reqStatus").addEventListener("change", (event) => {
+  A.reqStatus = event.target.value;
+  renderRequests();
+});
+
+document.getElementById("coStatus").addEventListener("change", (event) => {
+  A.coStatus = event.target.value;
+  renderCheckouts();
+});
+
+document.getElementById("auditAction").addEventListener("change", (event) => {
+  A.auditAction = event.target.value;
+  renderAudit();
+});
+
+document.getElementById("auditActor").addEventListener("input", (event) => {
+  A.auditActor = event.target.value.trim();
+  renderAudit();
+});
+
+const redeemForm = document.getElementById("redeemForm");
+if (redeemForm) {
+  redeemForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const input = document.getElementById("tokenInput");
+    const token = (input.value || "").trim().toUpperCase();
+    if (!token) {
+      toast("Isi token dulu.", "err");
+      return;
+    }
+    try {
+      const checkout = await api("api/tokens/redeem", {
+        method: "POST",
+        body: { token: token },
+      });
+      input.value = "";
+      toast(`Token diterima. Sesi ${checkout.doc_code} aktif sampai ${fmtDate(checkout.expires_at)}.`);
+      await load(true);
+    } catch (err) {
+      toast("Redeem gagal: " + err.message, "err");
+    }
+  });
+}
+
+initRolePage("ADMIN", load);
+
+
+const addTypeBtn = document.getElementById("addTypeBtn");
+if (addTypeBtn) {
+  addTypeBtn.addEventListener("click", () => {
+    openDialog({
+      title: "Tambah tipe dokumen",
+      fields: [
+        { name: "code", label: "Kode", required: true, placeholder: "SOP" },
+        { name: "name", label: "Nama", required: true, placeholder: "SOP / Prosedur" },
+        { name: "description", label: "Deskripsi", type: "textarea", rows: 2 },
+      ],
+      confirm: "Simpan",
+      onSubmit: async (values) => {
+        await api("api/document-types", {
+          method: "POST",
+          body: { code: values.code, name: values.name, description: values.description },
+        });
+        toast("Tipe dokumen ditambahkan.", "ok");
+        await load(true);
+      },
+    });
+  });
+}
+
+document.getElementById("typeRows").addEventListener("click", async (event) => {
+  const editBtn = event.target.closest("[data-edit-type]");
+  const delBtn = event.target.closest("[data-del-type]");
+  if (editBtn) {
+    const id = Number(editBtn.getAttribute("data-edit-type"));
+    const t = A.types.find((x) => x.id === id);
+    openDialog({
+      title: "Edit tipe dokumen",
+      fields: [
+        { name: "code", label: "Kode", required: true, value: t ? t.code : "" },
+        { name: "name", label: "Nama", required: true, value: t ? t.name : "" },
+        { name: "description", label: "Deskripsi", type: "textarea", rows: 2, value: t ? (t.description || "") : "" },
+        { name: "active", label: "Aktif (1/0)", value: t ? (t.active ? "1" : "0") : "1" },
+      ],
+      confirm: "Simpan",
+      onSubmit: async (values) => {
+        await api(`api/document-types/${id}/update`, {
+          method: "POST",
+          body: {
+            code: values.code,
+            name: values.name,
+            description: values.description,
+            active: values.active === "1",
+          },
+        });
+        toast("Tipe dokumen diperbarui.", "ok");
+        await load(true);
+      },
+    });
+    return;
+  }
+  if (delBtn) {
+    const id = Number(delBtn.getAttribute("data-del-type"));
+    if (!confirm("Nonaktifkan tipe dokumen ini?")) return;
+    await api(`api/document-types/${id}/delete`, { method: "POST", body: {} });
+    toast("Tipe dokumen dinonaktifkan.", "ok");
+    await load(true);
+  }
+});
+
+/* ------------------------------------------------------------- database */
+function populateDbTables() {
+  const sel = document.getElementById("dbTable");
+  if (!sel) return;
+  sel.innerHTML = (A.dbTables || []).map((t) =>
+    `<option value="${esc(t.name)}">${esc(t.name)} (${t.rows ?? "?"})</option>`).join("");
+}
+
+function renderDbResult(headId, bodyId, cols, rows) {
+  const head = document.getElementById(headId);
+  const body = document.getElementById(bodyId);
+  if (!head || !body) return;
+  const columns = (cols && cols.length) ? cols : ["—"];
+  head.innerHTML = "<tr>" + columns.map((c) => `<th>${esc(c)}</th>`).join("") + "</tr>";
+  if (!rows || !rows.length) {
+    body.innerHTML = `<tr><td colspan="${columns.length}"><div class="empty">Tidak ada baris.</div></td></tr>`;
+    return;
+  }
+  body.innerHTML = rows.map((r) =>
+    "<tr>" + columns.map((c) =>
+      `<td class="cell-meta">${esc(r[c] === null ? "NULL" : r[c])}</td>`).join("") + "</tr>").join("");
+}
+
+async function loadDbTable() {
+  const sel = document.getElementById("dbTable");
+  const table = sel ? sel.value : "";
+  if (!table) return;
+  try {
+    const data = await api("api/db/tables/" + encodeURIComponent(table) + "?limit=100");
+    renderDbResult("dbHead", "dbRows", data.columns, data.rows);
+  } catch (err) {
+    toast(err.message || "Gagal memuat tabel.", "err");
+  }
+}
+
+async function runDbQuery() {
+  const sql = document.getElementById("dbQuery").value;
+  const status = document.getElementById("dbQueryStatus");
+  if (status) status.textContent = "Menjalankan…";
+  try {
+    const data = await api("api/db/query", { method: "POST", body: { sql: sql } });
+    renderDbResult("dbQHead", "dbQRows", data.columns, data.rows);
+    if (status) status.textContent = (data.rows ? data.rows.length : 0) + " baris";
+  } catch (err) {
+    if (status) status.textContent = "Gagal: " + (err.message || err);
+    toast(err.message || "Gagal query.", "err");
+  }
+}
+
+const dbLoadBtn = document.getElementById("dbLoadBtn");
+if (dbLoadBtn) dbLoadBtn.addEventListener("click", loadDbTable);
+const dbTableSel = document.getElementById("dbTable");
+if (dbTableSel) dbTableSel.addEventListener("change", loadDbTable);
+const dbRunBtn = document.getElementById("dbRunBtn");
+if (dbRunBtn) dbRunBtn.addEventListener("click", runDbQuery);

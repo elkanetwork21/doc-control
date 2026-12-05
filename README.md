@@ -1,0 +1,374 @@
+# Document Control Gateway (POC)
+
+Sistem kecil untuk menggantikan alur "dokumen control minta IT buka read-only".
+NAS tetap **read-only untuk semua user**; yang bergerak adalah *sesi edit*:
+user mengajukan permintaan, dokumen control menyetujui dan menerbitkan token
+sekali pakai, user menukar token untuk men-checkout file ke area kerjanya,
+lalu submit untuk ditulis balik oleh service account.
+
+Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
+
+## Apa yang sudah jadi
+
+- Permintaan edit → approve/reject oleh `DOC_CONTROL` (alasan wajib saat reject).
+- Token `DC-XXXX-XXXX-XXXX`: acak, disimpan sebagai hash, **sekali pakai**,
+  terikat ke pemohon, punya masa berlaku, bisa dicabut.
+- Checkout: file otoritatif disalin ke `WORK-AREA/<user>/<ticket>/` + hash dasar.
+- Anti double-checkout: partial unique index di DB
+  (`UNIQUE(document_id) WHERE status='ACTIVE'`) — bukan cek-if di aplikasi.
+- Submit: deteksi konflik (dokumen berubah saat sesi berjalan), snapshot versi
+  lama, tulis balik atomik (`copy` + `rename`), bersihkan work area.
+- Expiry: worker menutup sesi lewat masa berlaku, work area diarsipkan.
+- Audit trail append-only: siapa, kapan, aksi apa, hash sebelum/sesudah.
+  Token mentah **tidak** pernah masuk log.
+- UI terpisah per peran: halaman pemilih + 3 dashboard (pegawai, dokumen
+  control, administrator) tanpa build step, lengkap dengan countdown sesi,
+  antrean persetujuan, monitor checkout, audit, dan ekspor CSV.
+- Buka file kerja **sekali klik** lewat protocol handler `editgw://`: UI
+  menampilkan path SMB lengkap dan tombol **Buka file** yang langsung membuka
+  Word/Excel dari share (dipasang sekali per PC, tanpa admin).
+- Skrip demo + 19 test end-to-end.
+
+## Coba cepat
+
+```bash
+cd doc-control
+python3 run.py --data-dir ./data --port 8099 --host 0.0.0.0 --seed \
+  --smb-base '\\172.16.100.17\WORK-AREA'
+# buka http://localhost:8099
+# --smb-base opsional: path SMB (atau drive W:) yang ditampilkan di kartu sesi
+```
+
+Halaman:
+
+| URL | Peran | Isi |
+|---|---|---|
+| `/` | semua | pemilih peran + status gateway |
+| `/user` | USER | dokumen, minta edit, redeem token, sesi aktif, riwayat |
+| `/doc-control` | DOC_CONTROL | antrean approve/reject, token, monitor sesi, audit |
+| `/administrator` | ADMIN | health, pengguna, semua transaksi, audit + ekspor CSV |
+
+Catatan akses:
+
+- `--host 127.0.0.1` (default) hanya bisa dibuka dari mesin yang sama. Kalau
+  server jalan di sandbox/VM dan browser ada di komputer lain, pakai
+  `--host 0.0.0.0` + port forwarding, atau akses lewat reverse proxy.
+- Port 8080 sering sudah dipakai layanan lain (mis. code-server / VS Code
+  Server). Kalau begitu, pakai port lain seperti 8099.
+- Halaman UI memakai path API relatif, jadi tetap jalan di belakang proxy
+  ber-prefix, misalnya `https://<host>/proxy/8099/`.
+
+Aktor demo (dropdown di kanan atas, hanya berisi user dengan role halaman itu):
+
+| username | role | halaman | bisa apa |
+|---|---|---|---|
+| `budi`, `sari` | USER | `/user` | minta akses, redeem, submit/cancel |
+| `dewi` | DOC_CONTROL | `/doc-control` | approve/reject, cabut sesi, audit |
+| `it` | ADMIN | `/administrator` | health, semua transaksi, expire sweep, ekspor audit |
+
+Alur review lintas peran (token disalin manual, seperti di produksi):
+
+1. `/user` sebagai `budi` → pilih dokumen → **Minta edit** (alasan + durasi).
+2. `/doc-control` sebagai `dewi` → **Setujui** → token tampil sekali → **Salin token**.
+3. `/user` sebagai `budi` → tempel token → **Redeem token** → sesi muncul dengan countdown.
+4. Di kartu sesi klik **Buka file** → edit di Word/Excel → **Ctrl+S** → **Submit**.
+   Sekali klik itu butuh helper `editgw://` terpasang (lihat “Buka langsung”).
+5. `/administrator` sebagai `it` → cek audit, sesi, dan hash dokumen berubah.
+
+Pemisahan halaman hanya soal tampilan; otorisasi tetap diperiksa server
+(mis. approve oleh USER tetap ditolak 403 walaupun memanggil API langsung).
+
+Demo lewat CLI (tanpa browser):
+
+```bash
+python3 demo.py --base-url http://127.0.0.1:8099 --work-root ./data/shares/WORK-AREA
+```
+
+Kembalikan isi file demo ke versi awal:
+
+```bash
+python3 run.py --data-dir ./data --port 8080 --reset-demo
+```
+
+## Test
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+Yang diuji: happy path, token sekali pakai, token bukan milik pemohon,
+approve hanya oleh doc control, permintaan duplikat, satu checkout per dokumen,
+konflik saat dokumen berubah di sisi NAS, submit setelah kedaluwarsa,
+expiry manual, **redeem bersamaan (harus tepat satu pemenang)**, submit oleh
+bukan pemilik, aktor tak dikenal, serta halaman per peran + aset statis
+(termasuk penolakan path traversal).
+
+## Alur state
+
+```
+request:  PENDING ──approve──▶ APPROVED ──redeem──▶ REDEEMED ──submit──▶ CHECKED_IN
+             │                    │                                  └─conflict─▶ CONFLICT
+             └──reject──▶ REJECTED└──token expired/revoked──▶ (tetap APPROVED)
+
+checkout: ACTIVE ──submit──▶ SUBMITTED
+             ├──conflict──▶ CONFLICT
+             ├──expiry────▶ EXPIRED
+             ├──cancel────▶ CANCELLED
+             └──revoke────▶ REVOKED
+```
+
+Token yang redeem-nya gagal (mis. dokumen sedang di-checkout) **tidak hangus** —
+transaksi DB di-rollback, jadi user bisa mencoba lagi selama token berlaku.
+
+## API
+
+Semua butuh header `X-Actor: <username>` (kecuali `/api/health`, `/api/users`,
+dan endpoint helper `/api/client/*`).
+
+| Method | Path | Role | Fungsi |
+|---|---|---|---|
+| GET | `/api/health` | - | health check |
+| GET | `/api/config` | user | `work_smb_base` + `doc_smb_base` untuk path SMB di UI |
+| POST | `/api/settings` | ADMIN | `{doc_smb_base?, work_smb_base?}` — path share, langsung dipakai UI & installer |
+| GET | `/api/client/setup.cmd` | - | installer 1 file (`Pasang-EditGateway.cmd`), path WORK-AREA sudah di dalamnya |
+| GET | `/api/client/package` | - | zip helper `editgw://` (+ petunjuk pasang), versi manual |
+| GET | `/api/users` | - | daftar aktor demo (UI) |
+| GET | `/api/documents?q=` | user | daftar dokumen + status + hash |
+| POST | `/api/requests` | user | `{doc_code, reason, duration_hours}` |
+| GET | `/api/requests?scope=mine\|pending\|all` | user / DC | daftar permintaan |
+| POST | `/api/requests/:id/approve` | DC/ADMIN | `{token_ttl_hours?}` → token plaintext |
+| POST | `/api/requests/:id/reject` | DC/ADMIN | `{note}` wajib |
+| POST | `/api/tokens/redeem` | user | `{token}` → checkout + work_path |
+| GET | `/api/checkouts?scope=mine\|active\|all` | user / DC | sesi edit |
+| POST | `/api/checkouts/:id/submit` | pemilik | `{note?}` |
+| POST | `/api/checkouts/:id/cancel` | pemilik | batal, work area diarsipkan |
+| POST | `/api/checkouts/:id/revoke` | DC/ADMIN | cabut paksa |
+| POST | `/api/maintenance/expire` | ADMIN | tutup sesi kedaluwarsa |
+| GET | `/api/audit?entity_id=&limit=` | DC/ADMIN | audit trail |
+
+Contoh:
+
+```bash
+curl -s -X POST localhost:8080/api/requests -H 'X-Actor: budi' \
+  -H 'Content-Type: application/json' \
+  -d '{"doc_code":"DC-OPS-001","reason":"update SOP","duration_hours":4}'
+
+curl -s -X POST localhost:8080/api/requests/1/approve -H 'X-Actor: dewi' \
+  -H 'Content-Type: application/json' -d '{}'
+```
+
+## Di mana file kerja berada?
+
+Setelah token di-redeem, gateway menyalin dokumen otoritatif ke work area:
+
+| Lingkungan | Path fisik | Akses user |
+|---|---|---|
+| POC ini | `doc-control/data/shares/WORK-AREA/<user>/TK-XXXXXXXX/<nama file>` | tombol **Buka file** lewat `\\172.16.100.17\WORK-AREA\...` |
+| NAS produksi | `/volume1/WORK-AREA/<user>/TK-XXXXXXXX/<nama file>` | SMB `\\NAS\WORK-AREA\<user>\TK-XXXXXXXX\` |
+
+Path relatif dan path SMB lengkap (kalau `--smb-base` diisi) tampil di kartu
+**Sesi edit saya**, lengkap dengan tombol **Buka file** dan **salin path**.
+Dokumen asli di `DOC-CONTROL` tidak pernah dibuka langsung oleh user; file di
+work area inilah salinan yang boleh diedit.
+
+Alur edit (opsi A):
+
+1. Klik **Buka file** di kartu sesi → file terbuka di Word/Excel langsung dari
+   share SMB.
+2. Edit, lalu **Ctrl+S** (tersimpan ke salinan work area, bukan DOC-CONTROL).
+3. Klik **Submit** di UI; gateway menulis balik lewat service account.
+
+Kalau tombol belum bereaksi, helper `editgw://` belum aktif di PC itu. Urutan
+pengecekannya:
+
+1. Halaman dibuka di **tab sendiri** — browser menolak `editgw://` dari iframe
+   (misal panel proxy code-server). UI menampilkan peringatan bila mendeteksi iframe.
+2. Klik pertama memunculkan izin *Open EditGateway?* → pilih **Open**.
+3. Helper menulis `%LOCALAPPDATA%\EditGateway\open-editgw.log` dan menampilkan
+   popup Windows berisi alasan bila gagal (path di luar WORK-AREA, share tidak
+   bisa diakses, tidak ada aplikasi default, dsb.).
+4. `reg query "HKCU\Software\Classes\editgw\shell\open\command"` harus menunjuk
+   ke `%LOCALAPPDATA%\EditGateway\open-editgw.ps1`; kalau kosong, jalankan ulang
+   `Pasang-EditGateway.cmd` sebagai user yang sama dengan pemilik browser.
+
+**Salin path** tetap tersedia sebagai fallback manual.
+
+Di produksi, siapkan share `WORK-AREA` di NAS:
+
+1. Control Panel → Shared Folder → buat/aktifkan `WORK-AREA`, aktifkan SMB.
+2. Permission: tiap user **RW hanya di subfoldernya** (`WORK-AREA/<user>`),
+   service account gateway **RW di seluruh share**, user lain **No access**.
+   `DOC-CONTROL` tetap read-only untuk semua user.
+3. Di Windows, map drive ke `\\NAS\WORK-AREA` (atau pakai UNC langsung), lalu
+   isi path-nya di halaman `/administrator` (tombol **Simpan path**) atau
+   jalankan gateway dengan `--smb-base '\\NAS\WORK-AREA'` sebagai default.
+4. Jangan mengganti nama file kerja — submit memakai path yang tercatat.
+
+### Share SMB di server POC ini
+
+Folder `data/shares` di server ini sudah dibagikan lewat Samba, jadi bisa
+dibuka dari Windows tanpa perlu menyiapkan NAS dulu:
+
+| Share | Path di server | Akses |
+|---|---|---|
+| `\\172.16.100.17\DOC-CONTROL` | `data/shares/DOC-CONTROL` | read-only |
+| `\\172.16.100.17\WORK-AREA` | `data/shares/WORK-AREA` | read-write |
+
+Login: user `editgw`, password `EditGw2026!`. Sekali saja di cmd Windows
+(supaya Windows tidak menanyakan password terus):
+
+```bat
+net use \\172.16.100.17\WORK-AREA /user:editgw EditGw2026! /persistent:yes
+```
+
+Isi contohnya: `DOC-CONTROL\sop\sop-operasional-gudang.docx` (Word),
+`finance\laporan-bulanan.xlsx` (Excel), `hr\form-pengajuan-cuti.pdf`, dan
+`sop\catatan-rapat-mingguan.txt`. Untuk mencoba simpan tanpa lewat tiket,
+`WORK-AREA\LATIHAN\contoh-edit-langsung.docx` boleh diedit langsung.
+
+File dummy dibuat oleh `gateway/demo_docs.py` (docx/xlsx/pdf valid, tanpa
+dependensi tambahan) dan ditulis ulang oleh `seed.py` / `reset_demo_files()`.
+Kalau Samba mati (sandbox tanpa systemd), jalankan `smbd -D`; konfigurasinya
+`/etc/samba/smb.conf`.
+
+## Buka langsung sekali klik (`editgw://`)
+
+Browser tidak mengizinkan halaman http membuka `file://`/UNC secara langsung,
+dan skema `ms-word:` tidak menerima path file. Karena itu tombol **Buka file**
+memakai protocol handler kecil milik sendiri.
+
+### Cara tercepat: satu file, dobel klik
+
+Dari `/administrator` klik **Unduh installer (1 file)** (`GET /api/client/setup.cmd`).
+Yang terunduh adalah `Pasang-EditGateway.cmd` (±5 KB) yang sudah membawa:
+
+- kedua script helper (ditanam sebagai base64 di dalam file), dan
+- path WORK-AREA dari setelan di halaman IT (atau `--smb-base` server).
+
+Dobel klik file itu di PC Windows → helper langsung terpasang untuk user yang
+sedang login (`%LOCALAPPDATA%\EditGateway` + `HKCU\Software\Classes\editgw`),
+tanpa admin, tanpa PowerShell, tanpa ekstrak. Kalau path belum diset,
+installer menanyakan path share sekali saat dijalankan.
+
+### Path share bisa diubah IT tanpa restart
+
+Di kartu **Helper buka file** halaman `/administrator` ada dua kolom path:
+**Root dokumen (DOC-CONTROL)** dan **Workspace (WORK-AREA)**, plus tombol
+**Simpan path** (`POST /api/settings`). Hanya role ADMIN yang bisa menyimpannya
+(user lain ditolak `403`); nilainya masuk tabel `settings` dan audit log.
+
+- Beberapa saat setelah disimpan, `/api/config` mengembalikan path baru, jadi
+  tombol **Buka file** dan **salin path** di halaman pegawai langsung memakai
+  path tersebut — tidak perlu restart gateway.
+- Installer yang diunduh setelah penyimpanan ikut membawa path baru; installer
+  lama di PC tetap memakai path lamanya sampai dijalankan ulang.
+- Path kosong = belum diatur (installer menanyakan, UI menampilkan path relatif).
+- Format: UNC `\\NAS\SHARE[\sub]` atau drive `W:[\sub]`; selain itu ditolak
+  `400 invalid_path`. Trailing backslash dirapikan otomatis.
+- Path ini hanya dipakai untuk menampilkan/mengirim lokasi ke PC pegawai; tidak
+  mengubah ACL share di NAS.
+
+Kalau Windows menampilkan *Windows protected your PC*: **More info** →
+**Run anyway**. Atau klik kanan file → Properties → centang **Unblock** → OK.
+
+### Cara manual (zip)
+
+`GET /api/client/package` → `editgw-client.zip` (dua script + `BACA-SAYA.txt`).
+Setelah diekstrak, pasang **sekali per PC/user** (tanpa admin, cukup user biasa):
+
+```powershell
+# dari folder hasil ekstrak di PC user
+powershell -ExecutionPolicy Bypass -File .\install-editgw.ps1 -WorkArea '\\NAS\WORK-AREA'
+```
+
+Setelah itu `editgw://` terdaftar di `HKCU\Software\Classes` dan mengarah ke
+`%LOCALAPPDATA%\EditGateway\open-editgw.ps1`. Script pembuka:
+
+- hanya menerima path di bawah `-WorkArea` (whitelist) dan menolak `..`;
+- mengecek file benar-benar ada;
+- membuka file dengan aplikasi default (`Start-Process`), jadi Word/Excel
+  langsung membuka file SMB-nya dan Ctrl+S menulis ke share.
+
+Untuk banyak PC, deploy `install-editgw.ps1` lewat GPO/logon script dengan
+`-WorkArea` share produksi. Sekali terpasang, pegawai cukup klik **Buka file**
+(tanpa copy path).
+
+## Struktur
+
+```
+run.py                  entry point server
+demo.py                 demo alur lewat API
+gateway/db.py           skema SQLite + koneksi per-thread (BEGIN IMMEDIATE)
+gateway/service.py      aturan: request, token, checkout, submit, expiry
+gateway/storage.py      operasi file: copy out/in, snapshot, konflik, arsip
+gateway/server.py       HTTP API + serve UI
+gateway/worker.py       worker expiry
+client/install-editgw.ps1  pasang protocol handler editgw:// (sekali per PC)
+client/open-editgw.ps1     buka file SMB dari link editgw://
+gateway/static/index.html          halaman pemilih peran
+gateway/static/user.html           dashboard pegawai
+gateway/static/doc-control.html    dashboard dokumen control
+gateway/static/administrator.html  dashboard IT
+gateway/static/assets/app.css      style bersama
+gateway/static/assets/app.js       API client, dialog, toast, countdown
+gateway/static/assets/*.js         logika per halaman
+tests/test_flow.py      test end-to-end
+Dockerfile, docker-compose.yml
+```
+
+## Peta ke NAS
+
+POC memakai folder lokal, tapi strukturnya sama dengan rencana produksi:
+
+| POC | Produksi |
+|---|---|
+| `data/shares/DOC-CONTROL` | `/volume1/DOC-CONTROL` (user: RO, `svc-editgw`: RW) |
+| `data/shares/WORK-AREA` | `/volume1/WORK-AREA` (user: RW hanya subfoldernya) |
+| `data/internal/versions` | folder versi milik service (tidak di-share ke user) |
+| `data/internal/conflicts` | hasil edit yang bentrok, untuk diperiksa doc control |
+| `data/gateway.db` | volume docker terpisah |
+
+Docker (sudah diuji build + run, lihat catatan di bawah):
+
+```bash
+docker compose up -d --build     # http://127.0.0.1:8080
+```
+
+Di Container Manager, ganti mount `./data` dengan bind ke dua share asli
+(contohnya ada sebagai komentar di `docker-compose.yml`), lalu jalankan proses
+sebagai UID yang punya ACL RW hanya di kedua share itu.
+
+## Yang sengaja belum ada (jangan dikira sudah aman)
+
+- **Autentikasi**: `X-Actor` hanya untuk POC dan bisa dipalsukan. Produksi
+  harus sesi DSM/LDAP/SSO, plus pemetaan user → role.
+- **HTTPS**: belum ada TLS/redirect.
+- **Notifikasi**: belum ada email/WhatsApp saat approve atau H-1 expiry
+  (sudah ada titik integrasinya di `_audit`/worker).
+- **Antivirus**: file hasil submit belum dipindai (rencana: ClamAV sebelum
+  `write_back`).
+- **Editor in-browser**: tidak ada editor dokumen di browser. User membuka
+  file kerja dari share SMB di aplikasi desktop (Word/Excel) lewat helper
+  `editgw://`. "1x edit" berarti satu sesi checkout, bukan satu kali save.
+- **SQLite single node**: cukup untuk POC dan satu NAS. Kalau nanti multi-node,
+  pindah ke Postgres (constraint & partial index-nya sudah kompatibel).
+- **Retensi versi**: snapshot dibuat, tapi belum ada kebijakan hapus otomatis.
+
+## Catatan pengujian di mesin ini
+
+- `python3 -m unittest discover -s tests -v` → **19 test lulus**.
+- `demo.py` dijalankan ke server `python3 run.py` (port 8099) dan ke container
+  (port 8098): token terbit, copy-out, submit, hash berubah, audit tercatat.
+- `docker build` sukses; container dijalankan dengan `--network host` karena
+  sandbox ini menolak network namespace bridge (batasan host, bukan image).
+  `docker compose up` dengan port mapping belum bisa diverifikasi di sini.
+- Endpoint unduh/unggah sudah dihapus; test memastikan `GET/POST
+  /api/checkouts/:id/file` mengembalikan 404 dan submit tetap berjalan.
+- Helper `editgw://` belum diuji di Windows dari sandbox Linux ini (tidak ada
+  PowerShell/Windows). Yang diuji di sini: server mengirim path SMB + link
+  `editgw://` di halaman, dan sintaks JS lolos `node --check`. Uji klik
+  sungguhan perlu dilakukan di PC Windows yang sudah memasang helper.
+- Keempat halaman dirender di Chromium headless dengan aktor masing-masing:
+  data dokumen, antrean, sesi, dan audit terisi tanpa error JavaScript, dan
+  sintaks semua file JS lolos `node --check`. Klik-per-klik end-to-end di
+  browser sungguhan belum diotomatiskan.
