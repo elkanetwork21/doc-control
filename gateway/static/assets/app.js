@@ -395,7 +395,11 @@ document.addEventListener("click", (event) => {
 
   const panels = Array.from(document.querySelectorAll("[data-view]")).filter((el) => !el.classList.contains("sidebar-link"));
 
-  function showView(view) {
+  // Hash lama (bookmark) tetap diarahkan ke halaman gabungannya.
+  const VIEW_ALIAS = { pemeliharaan: "setting", helper: "setting" };
+
+  function showView(rawView) {
+    const view = VIEW_ALIAS[rawView] || rawView;
     panels.forEach((el) => {
       el.style.display = (el.getAttribute("data-view") === view) ? "" : "none";
     });

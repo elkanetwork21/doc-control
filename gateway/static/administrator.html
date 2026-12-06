@@ -45,8 +45,7 @@
     <nav class="sidebar-nav">
       <a href="#ringkasan" data-view="ringkasan" class="sidebar-link">Ringkasan</a>
       <a href="#status" data-view="status" class="sidebar-link">Status layanan</a>
-      <a href="#pemeliharaan" data-view="pemeliharaan" class="sidebar-link">Pemeliharaan</a>
-      <a href="#helper" data-view="helper" class="sidebar-link">Helper &amp; path</a>
+      <a href="#setting" data-view="setting" class="sidebar-link">Pengaturan</a>
       <a href="#pengguna" data-view="pengguna" class="sidebar-link">Pengguna</a>
       <a href="#dokumen" data-view="dokumen" class="sidebar-link">Dokumen</a>
       <a href="#permintaan" data-view="permintaan" class="sidebar-link">Permintaan</a>
@@ -100,10 +99,11 @@
       </p>
     </section>
 
-    <div class="grid-equal">
+    <div class="grid-equal items-stretch">
       <section class="card" data-view="status">
         <div class="card-head">
           <h2>Status layanan</h2>
+          <span class="hint">pemeriksaan langsung ke API</span>
           <span class="spacer"></span>
           <button class="btn sm" type="button" id="recheckBtn">Cek ulang</button>
         </div>
@@ -113,13 +113,52 @@
           <dt>Terakhir dicek</dt><dd id="healthTime">—</dd>
           <dt>Endpoint</dt><dd class="mono" id="healthEndpoint">api/health</dd>
         </dl>
-        <p class="callout mt-3">
-          Gateway berjalan tanpa dependency eksternal. Kalau status offline, cek proses
-          <code class="mono">run.py</code> dan koneksi ke port layanan.
+        <p class="callout mt-4">
+          Kalau status offline, cek proses <code class="mono">run.py</code> dan koneksi
+          ke port layanan. Data lain di halaman ini tidak bisa dimuat sampai gateway merespons.
         </p>
       </section>
 
-      <section class="card" data-view="pemeliharaan">
+      <section class="card" data-view="status">
+        <div class="card-head">
+          <h2>Runtime &amp; otorisasi</h2>
+          <span class="hint">konfigurasi tetap POC</span>
+        </div>
+        <dl class="dl">
+          <dt>Dependency eksternal</dt><dd>tidak ada</dd>
+          <dt>Worker expire sweep</dt><dd>otomatis setiap menit</dd>
+          <dt>Peran</dt><dd>USER · DOC_CONTROL · ADMIN</dd>
+          <dt>Otorisasi</dt><dd>diperiksa server, bukan hanya tampilan</dd>
+        </dl>
+        <p class="small muted mt-4">
+          Gateway berjalan mandiri di atas SQLite dan share SMB, tanpa layanan tambahan
+          yang perlu dipantau terpisah.
+        </p>
+      </section>
+    </div>
+
+    <div class="grid-2 items-stretch">
+      <section class="card" data-view="setting">
+        <div class="card-head">
+          <h2>Path dokumen &amp; workspace</h2>
+          <span class="hint">dipakai tombol Buka file + installer</span>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="field mb-0" for="docBase"><span>Root dokumen (DOC-CONTROL)</span>
+            <input id="docBase" type="text" autocomplete="off" placeholder="\\NAS\DOC-CONTROL"></label>
+          <label class="field mb-0" for="workBase"><span>Workspace (WORK-AREA)</span>
+            <input id="workBase" type="text" autocomplete="off" placeholder="\\NAS\WORK-AREA"></label>
+        </div>
+        <div class="row mt-3">
+          <button class="btn primary" type="button" id="savePaths">Simpan path</button>
+        </div>
+        <p class="small muted mt-2 min-h-[16px]" id="pathStatus">
+          Kosongkan bila installer boleh menanyakan path sendiri. Ini hanya path yang
+          dikirim ke PC, bukan permission share di NAS.
+        </p>
+      </section>
+
+      <section class="card" data-view="setting">
         <div class="card-head">
           <h2>Pemeliharaan</h2>
           <span class="hint">aman dijalankan kapan saja</span>
@@ -127,75 +166,60 @@
         <p class="small muted mb-3">
           Menutup sesi edit yang sudah melewati batas waktu, mengarsipkan file kerjanya,
           dan mengembalikan dokumen ke status tersedia. Worker juga menjalankan ini otomatis
-          setiap menit.
+          setiap menit, jadi tombol ini hanya untuk memaksa pembersihan sekarang.
         </p>
         <button class="btn primary" type="button" id="expireBtn">Jalankan expire sweep</button>
-        <div class="divider my-4"></div>
-        <dl class="dl">
-          <dt>Peran di POC</dt><dd>USER · DOC_CONTROL · ADMIN</dd>
-          <dt>Otorisasi</dt><dd>diperiksa server, bukan hanya tampilan</dd>
-        </dl>
       </section>
     </div>
 
-    <section class="card" data-view="helper">
+    <section class="card" data-view="setting">
       <div class="card-head">
         <h2>Helper buka file (PC pegawai)</h2>
         <span class="hint">satu file, dobel klik, terpasang</span>
         <span class="spacer"></span>
         <a class="btn primary" href="api/client/setup.cmd" download>Unduh installer (1 file)</a>
       </div>
-      <div class="row items-end gap-3">
-        <label class="field mb-0 min-w-[240px] flex-1" for="docBase"><span>Root dokumen (DOC-CONTROL)</span>
-          <input id="docBase" type="text" autocomplete="off" placeholder="\\NAS\DOC-CONTROL"></label>
-        <label class="field mb-0 min-w-[240px] flex-1" for="workBase"><span>Workspace (WORK-AREA)</span>
-          <input id="workBase" type="text" autocomplete="off" placeholder="\\NAS\WORK-AREA"></label>
-        <button class="btn primary" type="button" id="savePaths">Simpan path</button>
-      </div>
-      <p class="small muted mt-2 min-h-[16px]" id="pathStatus">
-        Path dipakai tombol <b>Buka file</b> dan ditanam ke installer. Kosongkan bila
-        installer boleh menanyakan path sendiri. Ini hanya path yang dikirim ke PC,
-        bukan permission share di NAS.
-      </p>
-      <p class="small muted mt-1">
+      <p class="small muted max-w-[80ch]">
         Satu file <code class="mono">Pasang-EditGateway.cmd</code> berisi helper
         <code class="mono">editgw://</code> plus path WORK-AREA server ini
         (<code class="mono" id="helperBase">—</code>). Tidak perlu ekstrak, tidak perlu
         PowerShell, tidak perlu admin — yang memasang cukup dobel klik.
       </p>
-      <div class="divider my-3.5"></div>
-      <div class="small text-slate-700">
-        <b class="text-slate-900">Cara pasang di PC Windows:</b>
-        <ol class="mt-2 grid list-decimal gap-1 pl-5">
-          <li>Klik <b>Unduh installer (1 file)</b>, simpan di folder mana saja.</li>
-          <li>Dobel klik <code class="mono">Pasang-EditGateway.cmd</code>. Jendela hitam muncul sebentar, lalu tertulis <i>Selesai!</i>.</li>
-          <li>Kalau Windows menampilkan <i>Windows protected your PC</i>: klik <b>More info</b> &rarr; <b>Run anyway</b> (atau klik kanan file &rarr; Properties &rarr; centang Unblock &rarr; OK).</li>
-          <li>Balik ke halaman pegawai, klik <b>Buka file</b> — Word/Excel langsung terbuka dari share SMB.</li>
-        </ol>
-        <p class="muted mt-2.5">
-          Hanya untuk Windows. Perlu dipasang sekali per PC/user Windows. Kalau share
-          WORK-AREA pindah, unduh ulang installer-nya dan jalankan lagi.
-          Versi manual (zip): <a href="api/client/package" download>editgw-client.zip</a>.
-        </p>
-        <details class="mt-2.5">
-          <summary class="cursor-pointer font-medium text-slate-800">Kalau klik “Buka file” tidak bereaksi</summary>
-          <ol class="mt-2 grid list-decimal gap-1 pl-5">
+      <div class="divider my-4"></div>
+      <div class="grid gap-4 md:grid-cols-[1.15fr_1fr] md:gap-6 small text-slate-700">
+        <div class="min-w-0">
+          <h3 class="mb-2">Cara pasang di PC Windows</h3>
+          <ol class="grid list-decimal gap-1.5 pl-5">
+            <li>Klik <b>Unduh installer (1 file)</b>, simpan di folder mana saja.</li>
+            <li>Dobel klik <code class="mono">Pasang-EditGateway.cmd</code>. Jendela hitam muncul sebentar, lalu tertulis <i>Selesai!</i>.</li>
+            <li>Kalau Windows menampilkan <i>Windows protected your PC</i>: klik <b>More info</b> &rarr; <b>Run anyway</b> (atau klik kanan file &rarr; Properties &rarr; centang Unblock &rarr; OK).</li>
+            <li>Balik ke halaman pegawai, klik <b>Buka file</b> — Word/Excel langsung terbuka dari share SMB.</li>
+          </ol>
+          <p class="muted mt-3">
+            Hanya untuk Windows. Perlu dipasang sekali per PC/user Windows. Kalau share
+            WORK-AREA pindah, unduh ulang installer-nya dan jalankan lagi.
+            Versi manual (zip): <a href="api/client/package" download>editgw-client.zip</a>.
+          </p>
+          <p class="muted mt-3">Copot helper dari PC (opsional):</p>
+          <pre class="cmd" id="uninstallCmd">Remove-Item 'HKCU:\Software\Classes\editgw' -Recurse
+Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
+        </div>
+        <div class="min-w-0">
+          <h3 class="mb-2">Kalau tombol Buka file tidak bereaksi</h3>
+          <ol class="grid list-decimal gap-1.5 pl-5">
             <li>Buka halaman pegawai di <b>tab sendiri</b>, bukan di dalam panel/iframe
                 (browser memblokir <code class="mono">editgw://</code> dari iframe).</li>
             <li>Klik pertama biasanya memunculkan izin <i>Open EditGateway?</i> di Chrome/Edge —
                 pilih <b>Open</b> / centang <i>Always allow</i>. Kalau tidak muncul, pastikan installer
                 dijalankan sebagai user yang sama dengan yang login di browser (bukan <i>Run as administrator</i>).</li>
-            <li>Setiap kegagalan helper sekarang muncul sebagai popup Windows dan tercatat di
+            <li>Setiap kegagalan helper muncul sebagai popup Windows dan tercatat di
                 <code class="mono">%LOCALAPPDATA%\EditGateway\open-editgw.log</code>.</li>
             <li>Cek registry dari cmd (tanpa admin):
               <pre class="cmd">reg query "HKCU\Software\Classes\editgw\shell\open\command"</pre>
               harus menunjuk ke <code class="mono">…\EditGateway\open-editgw.ps1</code>.
               Kalau kosong, jalankan ulang <code class="mono">Pasang-EditGateway.cmd</code>.</li>
           </ol>
-        </details>
-        <p class="muted mt-2">Copot helper dari PC (opsional):</p>
-        <pre class="cmd" id="uninstallCmd">Remove-Item 'HKCU:\Software\Classes\editgw' -Recurse
-Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
+        </div>
       </div>
     </section>
 
