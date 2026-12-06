@@ -396,7 +396,10 @@ document.addEventListener("click", (event) => {
   const panels = Array.from(document.querySelectorAll("[data-view]")).filter((el) => !el.classList.contains("sidebar-link"));
 
   // Hash lama (bookmark) tetap diarahkan ke halaman gabungannya.
-  const VIEW_ALIAS = { pemeliharaan: "setting", helper: "setting" };
+  const VIEW_ALIAS = {
+    pemeliharaan: "setting", helper: "setting",
+    antrean: "permintaan", sesi: "permintaan", riwayat: "permintaan",
+  };
 
   function showView(rawView) {
     const view = VIEW_ALIAS[rawView] || rawView;

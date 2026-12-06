@@ -262,8 +262,9 @@ class Api:
 
     @route("GET", r"^/api/me$")
     def me(self, actor, body, params):
-        user = self.gateway._actor(actor)
-        return {"user": dict(user)}
+        self.gateway._actor(actor)  # 401 bila sesi tidak valid
+        # _user_payload tidak menyertakan password_hash.
+        return {"user": self.gateway._user_payload(actor) or {}}
 
     @route("POST", r"^/api/users/(?P<username>[^/]+)/update$")
     def update_user(self, actor, body, params, username):

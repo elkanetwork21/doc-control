@@ -35,7 +35,8 @@
         <h1>Masuk ke ruang kerja</h1>
         <p class="lead">Gunakan akun gateway Anda untuk melanjutkan ke dashboard sesuai peran.</p>
       </div>
-      <form id="loginForm" class="grid gap-3">
+      <p class="small muted hide" id="sessionCheck">Memeriksa sesi yang masih aktif…</p>
+      <form id="loginForm" class="grid gap-3 hide">
         <label class="field" for="username">
           <span>Username</span>
           <input id="username" autocomplete="username" required placeholder="mis. it">
@@ -58,14 +59,23 @@
   <script src="assets/app.js"></script>
   <script src="assets/pwa-install.js"></script>
   <script>
+  function showForm() {
+    document.getElementById("sessionCheck").classList.add("hide");
+    document.getElementById("loginForm").classList.remove("hide");
+  }
+
   (async function () {
+    document.getElementById("sessionCheck").classList.remove("hide");
     try {
       const res = await api("api/me");
       const role = res.user && res.user.role;
-      const page = role === "ADMIN" ? "administrator" : role === "DOC_CONTROL" ? "doc-control" : "user";
-      location.replace(page + location.search);
-      return;
-    } catch (e) { /* belum login */ }
+      if (role) {
+        const page = role === "ADMIN" ? "administrator" : role === "DOC_CONTROL" ? "doc-control" : "user";
+        location.replace(page + location.search + location.hash);
+        return;
+      }
+    } catch (e) { /* belum login atau sesi habis */ }
+    showForm();
 
     document.getElementById("loginForm").addEventListener("submit", async (ev) => {
       ev.preventDefault();

@@ -4,23 +4,46 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gateway Edit Dokumen — Masuk</title>
-<meta http-equiv="refresh" content="0; url=login.html">
 <script>
   (function () {
-    try { location.replace("login.html" + location.search + location.hash); }
-    catch (e) { location.href = "login.html"; }
+    var m = location.pathname.match(/\/(?:index\.html|user(?:\.html)?|doc-control(?:\.html)?|administrator(?:\.html)?|login(?:\.html)?)?\/?$/);
+    var base = m ? location.pathname.slice(0, m.index) : location.pathname;
+    if (base.charAt(base.length - 1) !== "/") base += "/";
+    document.write('<base href="' + base + '">');
   })();
 </script>
+<link rel="stylesheet" href="assets/app.css">
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#1d4ed8">
+<meta name="theme-color" content="#2563eb">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="EditGW">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 </head>
 <body>
-  <p style="font-family:system-ui,sans-serif;padding:24px;color:#667085">
-    Mengalihkan ke halaman masuk…
+  <p id="splash" class="muted" style="font-family:system-ui,sans-serif;padding:24px">
+    Mengalihkan ke halaman sesuai sesi…
   </p>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/pwa-install.js"></script>
+  <script>
+  // Halaman ini adalah start_url PWA, jadi harus menghormati sesi yang masih aktif:
+  // pengguna yang sudah login langsung diarahkan ke halamannya, bukan ke form login.
+  (async function () {
+    function pageFor(role) {
+      return role === "ADMIN" ? "administrator" : role === "DOC_CONTROL" ? "doc-control" : "user";
+    }
+    try {
+      const res = await api("api/me");
+      const role = res.user && res.user.role;
+      if (role) {
+        location.replace(pageFor(role) + location.search + location.hash);
+        return;
+      }
+    } catch (e) { /* belum login atau sesi habis */ }
+    location.replace("login.html" + location.search + location.hash);
+  })();
+  </script>
 </body>
 </html>

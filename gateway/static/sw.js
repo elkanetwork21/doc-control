@@ -1,4 +1,4 @@
-const CACHE_NAME = 'editgw-v7';
+const CACHE_NAME = 'editgw-v8';
 const SHELL = [
   './',
   './login.html',
@@ -15,6 +15,19 @@ const SHELL = [
   './icon-192.png',
   './icon-512.png'
 ];
+
+// Halaman pengganti saat gateway tidak bisa dihubungi (bukan form login).
+function offlinePage() {
+  const html = '<!doctype html><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<title>Gateway tidak bisa dihubungi</title>' +
+    '<body style="font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;padding:32px">' +
+    '<h1 style="font-size:18px;margin:0 0 8px">Gateway tidak bisa dihubungi</h1>' +
+    '<p style="font-size:14px;color:#64748b;max-width:52ch">Pastikan proses <code>run.py</code> ' +
+    'masih jalan dan jaringan ke server tersedia, lalu muat ulang halaman ini. ' +
+    'Sesi login Anda tidak dihapus.</p></body>';
+  return new Response(html, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+}
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(SHELL)).catch(() => {}));
@@ -38,13 +51,15 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (e.request.method !== 'GET') return;
-  // navigations: network first, fallback cache, then index
+  // navigations: network first, fallback cache, lalu halaman offline.
+  // Jangan pernah mengganti halaman peran dengan form login: pengguna yang sudah
+  // login akan mengira sesinya hilang.
   if (e.request.mode === 'navigate') {
     e.respondWith(fetch(e.request).then((r) => {
       const c = r.clone();
       caches.open(CACHE_NAME).then((cache) => cache.put(e.request, c)).catch(() => {});
       return r;
-    }).catch(() => caches.match(e.request).then((r) => r || caches.match('./login.html')));
+    }).catch(() => caches.match(e.request).then((r) => r || offlinePage())));
     return;
   }
   // static: cache first
