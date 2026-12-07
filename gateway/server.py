@@ -215,7 +215,7 @@ class Api:
 
     @route("GET", r"^/api/health$")
     def health(self, actor, body, params):
-        return {"ok": True}
+        return {"ok": True, "antivirus": self.gateway.scanner.describe()}
 
     def work_base(self):
         """Path dari UI IT menang atas --smb-base saat server dijalankan."""

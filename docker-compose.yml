@@ -3,10 +3,23 @@ services:
     build: .
     container_name: edit-gateway
     restart: unless-stopped
+    # Gateway menunggu ClamAV siap supaya unggahan tidak ditolak saat start.
+    depends_on:
+      clamav:
+        condition: service_healthy
     ports:
       - "8080:8080"
     environment:
       TZ: Asia/Jakarta
+      # Pemindaian virus untuk dokumen baru (lihat docs/INSTALL-NAS.md).
+      # clamd = daemon ClamAV di service "clamav"; required=1 membuat unggahan
+      # ditolak (503) bila pemindai mati, bukan diterima tanpa dipindai.
+      DOCGW_AV_MODE: clamd
+      DOCGW_AV_HOST: clamav
+      DOCGW_AV_PORT: "3310"
+      DOCGW_AV_REQUIRED: "1"
+      # Path SMB yang ditampilkan/dikirim ke PC pegawai (opsional):
+      # WORK_AREA_SMB: '\\NAS\WORK-AREA'
     volumes:
       # POC lokal: semua state di ./data
       - ./data:/data
@@ -20,3 +33,29 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  clamav:
+    # Pin versi (mis. clamav/clamav:1.4-debian) untuk deployment yang tidak
+    # ingin ikut update otomatis.
+    image: clamav/clamav:stable
+    container_name: edit-gateway-clamav
+    restart: unless-stopped
+    # Basis signature (~300 MB) disimpan supaya freshclam tidak mengunduh ulang
+    # setiap container dibuat. Start pertama bisa 2-5 menit.
+    environment:
+      # Pastikan clamd mendengarkan di semua interface container, supaya
+      # gateway bisa connect ke host "clamav" (bukan hanya loopback).
+      CLAMD_CONF_TCPAddr: "0.0.0.0"
+    volumes:
+      - clamav-db:/var/lib/clamav
+    # Image resmi sudah punya HEALTHCHECK (clamdcheck.sh); nilai di bawah ini
+    # memperpanjang masa tunggu start pertama saat signature diunduh.
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 360s
+
+volumes:
+  clamav-db:

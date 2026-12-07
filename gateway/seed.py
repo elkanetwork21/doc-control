@@ -1,4 +1,4 @@
-"""Data demo. Idempoten: aman dijalankan berkali-kali."""
+"""Data demo + inisialisasi instalasi produksi."""
 from pathlib import Path
 
 from . import clock
@@ -21,6 +21,62 @@ USERS = [
     ("dewi", "Dewi (Dokumen Control)", "dewi@example.local", "DOC_CONTROL", ""),
     ("it", "IT Administrator", "it@example.local", "ADMIN", ""),
 ]
+
+# Tipe dokumen awal; IT bisa menambah/mengubah dari halaman Administrator.
+DOCUMENT_TYPES = [
+    ("SOP", "SOP / Prosedur", "Standar operasional prosedur"),
+    ("LAP", "Laporan", "Laporan periodik"),
+    ("FRM", "Formulir", "Formulir pengajuan"),
+    ("NTL", "Notulen", "Catatan rapat / notulen"),
+    ("LAIN", "Lain-lain", "Dokumen lainnya"),
+]
+
+INIT_ADMIN_USERNAME = "admin"
+
+
+def initialize(gateway):
+    """Siapkan instalasi produksi: satu akun ADMIN, tanpa file/data demo.
+
+    Password admin dibaca dari env ``DOCGW_ADMIN_PASSWORD``. Departemen dan tipe
+    dokumen default ikut dibuat (bisa diubah IT setelah login). Penanda
+    ``initialized_at`` di tabel settings membuat proses ini tidak pernah
+    mengulang pembuatan akun, jadi user yang sudah dihapus tidak muncul lagi
+    saat container restart.
+
+    Return True bila benar-benar melakukan inisialisasi.
+    """
+    import os
+
+    conn = gateway.db.conn()
+    marker = conn.execute(
+        "SELECT value FROM settings WHERE key = 'initialized_at'").fetchone()
+    if marker is not None:
+        return False
+    password = os.environ.get("DOCGW_ADMIN_PASSWORD") or ""
+    if len(password) < 6:
+        raise ValueError(
+            "Set DOCGW_ADMIN_PASSWORD (minimal 6 karakter) sebelum --init.")
+
+    now_iso = clock.iso(gateway.now())
+    conn.execute(
+        "INSERT OR IGNORE INTO users (username, display_name, email, role,"
+        " department, active, password_hash, created_at)"
+        " VALUES (?, ?, '', 'ADMIN', '', 1, ?, ?)",
+        (INIT_ADMIN_USERNAME, "Administrator", _hash_password(password), now_iso))
+    for code, name in DEPARTMENTS:
+        conn.execute(
+            "INSERT OR IGNORE INTO departments (code, name, active, created_at)"
+            " VALUES (?, ?, 1, ?)", (code, name, now_iso))
+    if conn.execute("SELECT COUNT(*) FROM document_types").fetchone()[0] == 0:
+        for code, name, desc in DOCUMENT_TYPES:
+            conn.execute(
+                "INSERT INTO document_types (code, name, description, active, created_at)"
+                " VALUES (?, ?, ?, 1, ?)", (code, name, desc, now_iso))
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+        ("initialized_at", now_iso, now_iso))
+    conn.commit()
+    return True
 
 
 def _sop_gudang(path):
@@ -140,16 +196,9 @@ def seed(gateway):
             " VALUES (?, ?, 1, ?)", (code, name, now_iso))
 
     # tipe dokumen default (IT bisa tambah/edit)
-    default_types = [
-        ("SOP", "SOP / Prosedur", "Standar operasional prosedur"),
-        ("LAP", "Laporan", "Laporan periodik"),
-        ("FRM", "Formulir", "Formulir pengajuan"),
-        ("NTL", "Notulen", "Catatan rapat / notulen"),
-        ("LAIN", "Lain-lain", "Dokumen lainnya"),
-    ]
     existing = conn.execute("SELECT COUNT(*) FROM document_types").fetchone()[0]
     if existing == 0:
-        for code, name, desc in default_types:
+        for code, name, desc in DOCUMENT_TYPES:
             conn.execute(
                 "INSERT INTO document_types (code, name, description, active, created_at)"
                 " VALUES (?, ?, ?, 1, ?)", (code, name, desc, now_iso))

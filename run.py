@@ -38,6 +38,11 @@ def main():
     parser.add_argument("--expiry-interval", type=int, default=60)
     parser.add_argument("--seed", action="store_true",
                         help="isi user + dokumen demo (idempoten)")
+    parser.add_argument(
+        "--init", action="store_true",
+        help="siapkan akun ADMIN pertama (username 'admin', password dari env "
+             "DOCGW_ADMIN_PASSWORD) + departemen/tipe awal, tanpa data demo; "
+             "hanya berjalan sekali")
     parser.add_argument("--reset-demo", action="store_true",
                         help="kembalikan isi file demo ke versi awal")
     parser.add_argument("--no-worker", action="store_true",
@@ -49,6 +54,16 @@ def main():
     args = parser.parse_args()
 
     gateway = build_gateway(args.data_dir, args.token_ttl_hours)
+    if args.init:
+        try:
+            created = seed_module.initialize(gateway)
+        except ValueError as exc:
+            raise SystemExit(f"--init gagal: {exc}")
+        if created:
+            print("Inisialisasi selesai: akun ADMIN 'admin' dibuat."
+                  " Login lalu ganti password dari halaman Akun.")
+        else:
+            print("Inisialisasi sudah pernah dijalankan; tidak ada yang diubah.")
     if args.seed:
         seed_module.seed(gateway)
     if args.reset_demo:

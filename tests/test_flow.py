@@ -5,6 +5,7 @@ Jalankan: python3 -m unittest discover -s tests -v
 import base64
 import io
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -23,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from gateway import clock, seed as seed_module  # noqa: E402
+from gateway.antivirus import AntivirusScanner  # noqa: E402
 from gateway.db import Database  # noqa: E402
 from gateway.server import create_server  # noqa: E402
 from gateway.service import Gateway  # noqa: E402
@@ -131,9 +133,41 @@ class GatewayCase(unittest.TestCase):
         finally:
             conn.close()
 
+    def use_fake_scanner(self, exit_code, text="OK", required=True):
+        """Ganti ClamAV dengan script clamscan palsu (deterministik, tanpa ClamAV)."""
+        script = self.tmp / f"fake-clamscan-{exit_code}-{text.split()[0]}.sh"
+        script.write_text("#!/bin/sh\necho \"$1: %s\"\nexit %d\n" % (text, exit_code))
+        script.chmod(0o755)
+        self.gw.scanner = AntivirusScanner(
+            mode="clamscan", binary=str(script), required=required)
+        return self.gw.scanner
+
+    def upload_document(self, actor="budi", filename="sop-baru.txt",
+                        content=b"isi dokumen baru", expect=200):
+        doc_type = self.call("GET", "/api/document-types", actor)["document_types"][0]
+        return self.call("POST", "/api/documents/upload", actor, {
+            "filename": filename,
+            "content_base64": base64.b64encode(content).decode("ascii"),
+            "doc_type_id": doc_type["id"],
+            "title": "SOP baru",
+            "reason": "dokumen baru",
+        }, expect=expect)
+
+    def audit_actions(self):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            return [row[0] for row in conn.execute(
+                "SELECT action FROM audit_logs ORDER BY id").fetchall()]
+        finally:
+            conn.close()
+
     # --------------------------------------------------------------- tests
     def test_01_health_and_seed(self):
-        self.assertEqual(self.call("GET", "/api/health"), {"ok": True})
+        health = self.call("GET", "/api/health")
+        self.assertTrue(health["ok"])
+        self.assertIn("antivirus", health)
+        self.assertIn(health["antivirus"]["mode"],
+                      ("auto", "clamd", "clamscan", "off"))
         docs = self.call("GET", "/api/documents", "budi")["documents"]
         # budi (FIN) hanya melihat dokumen departemennya sendiri.
         self.assertEqual({doc["doc_code"] for doc in docs}, {"DC-FIN-002"})
@@ -649,6 +683,78 @@ class GatewayCase(unittest.TestCase):
         self.call("GET", "/api/doc-file?path=hr/form-pengajuan-cuti.pdf",
                   "budi", expect=403)
         self.call("GET", "/api/doc-file?path=../gateway.db", "dewi", expect=400)
+
+    def test_25_upload_dipindai_bersih(self):
+        self.use_fake_scanner(0, "OK")
+        created = self.upload_document()
+        self.assertEqual(created["scan"]["status"], "CLEAN")
+        self.assertEqual(created["scan"]["engine"], "clamscan")
+        self.assertTrue(created["scan"]["scanned_at"])
+
+        pending = self.call("GET", "/api/new-documents?scope=pending", "dewi")["requests"]
+        self.assertEqual(pending[0]["scan"]["status"], "CLEAN")
+
+        # Dokumen baru tetap bisa disetujui setelah lolos pemindaian.
+        approved = self.call(
+            "POST", f"/api/new-documents/{created['id']}/approve", "dewi",
+            {"department": "FIN"})
+        self.assertEqual(approved["status"], "APPROVED")
+        self.assertTrue((self.storage.doc_root / approved["nas_path"]).is_file())
+
+    def test_26_upload_terinfeksi_ditolak(self):
+        self.use_fake_scanner(1, "Eicar-Test-Signature FOUND")
+        blocked = self.upload_document(expect=422)
+        self.assertEqual(blocked["error"], "virus_detected")
+        self.assertEqual(blocked["scan"]["status"], "INFECTED")
+        self.assertIn("Eicar", blocked["scan"]["detail"])
+
+        # File terinfeksi dibuang dari staging dan tidak masuk antrean.
+        self.assertEqual(list(self.storage.staging_root.iterdir()), [])
+        pending = self.call("GET", "/api/new-documents?scope=pending", "dewi")["requests"]
+        self.assertEqual(pending, [])
+        self.assertIn("uploaddoc.blocked", self.audit_actions())
+
+    def test_27_pemindai_tidak_tersedia(self):
+        self.gw.scanner = AntivirusScanner(
+            mode="clamscan", binary=str(self.tmp / "clamscan-tidak-ada"),
+            required=True)
+        down = self.upload_document(expect=503)
+        self.assertEqual(down["error"], "antivirus_unavailable")
+        self.assertEqual(down["scan"]["status"], "UNAVAILABLE")
+        self.assertEqual(list(self.storage.staging_root.iterdir()), [])
+
+        # Kalau IT mematikan mode wajib, unggahan tetap diterima tapi ditandai
+        # belum terpindai supaya kelihatan di UI.
+        self.gw.scanner.required = False
+        created = self.upload_document()
+        self.assertEqual(created["scan"]["status"], "UNAVAILABLE")
+
+    def test_28_init_instalasi_produksi(self):
+        tmp = Path(tempfile.mkdtemp(prefix="editgw-init-"))
+        try:
+            db = Database(tmp / "gateway.db")
+            storage = Storage(
+                doc_root=tmp / "shares" / "DOC-CONTROL",
+                work_root=tmp / "shares" / "WORK-AREA",
+                versions_root=tmp / "internal" / "versions",
+                conflicts_root=tmp / "internal" / "conflicts",
+                archive_root=tmp / "internal" / "archive",
+            )
+            gateway = Gateway(db, storage, scanner=AntivirusScanner(mode="off"))
+            os.environ["DOCGW_ADMIN_PASSWORD"] = "rahasia123"
+            try:
+                self.assertTrue(seed_module.initialize(gateway))
+                # Penanda initialized_at: tidak membuat ulang akun yang dihapus.
+                self.assertFalse(seed_module.initialize(gateway))
+            finally:
+                os.environ.pop("DOCGW_ADMIN_PASSWORD", None)
+
+            self.assertEqual(gateway.list_documents("admin"), [])
+            login = gateway.login("admin", "rahasia123")
+            self.assertEqual(login["user"]["role"], "ADMIN")
+            self.assertTrue(login["token"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

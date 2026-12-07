@@ -190,6 +190,17 @@ function rejectRequest(id) {
 }
 
 /* ----------------------------------------------------------------- token */
+function scanLabel(scan) {
+  const s = scan || {};
+  if (s.status === "CLEAN") {
+    return "Pemindaian " + (s.engine || "ClamAV") + ": bersih";
+  }
+  if (s.status === "INFECTED") return "Pemindaian: TERINFEKSI";
+  if (s.status === "UNAVAILABLE") return "Pemindaian: pemindai tidak tersedia";
+  if (s.status === "SKIPPED") return "Pemindaian: dilewati (pemindai mati)";
+  return "Pemindaian: belum dipindai";
+}
+
 function renderNewDocs() {
   const box = document.getElementById("newDocQueue");
   const count = document.getElementById("newDocCount");
@@ -207,6 +218,7 @@ function renderNewDocs() {
           <span class="badge s-PENDING"><i></i>PENDING</span>
         </div>
         <div class="cell-meta">${esc(r.title)} · ${esc(r.requester)} · tipe: ${r.doc_type ? esc(r.doc_type.code) : "—"}</div>
+        <div class="cell-meta">${esc(scanLabel(r.scan))}</div>
         ${r.reason ? `<p class="queue-reason">“${esc(r.reason)}”</p>` : ""}
         <div class="row" style="margin-top:8px;gap:6px">
           <button class="btn primary sm" type="button" data-approve-new="${r.id}">Setujui</button>

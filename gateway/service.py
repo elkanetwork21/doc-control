@@ -13,6 +13,8 @@ import secrets
 import sqlite3
 
 from . import clock
+from .antivirus import (
+    STATUS_INFECTED, STATUS_UNAVAILABLE, AntivirusScanner)
 from .errors import ApiError, StorageError
 
 TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # tanpa I, O, 0, 1
@@ -70,11 +72,15 @@ def _check_password(password):
 
 
 class Gateway:
-    def __init__(self, db, storage, token_ttl_hours=24.0, now=None):
+    def __init__(self, db, storage, token_ttl_hours=24.0, now=None,
+                 scanner=None):
         self.db = db
         self.storage = storage
         self.token_ttl_hours = float(token_ttl_hours)
         self.now = now or clock.utcnow
+        # None = ikuti konfigurasi env (DOCGW_AV_*). Test boleh menyuntik
+        # scanner palsu supaya hasilnya deterministik.
+        self.scanner = scanner if scanner is not None else AntivirusScanner.from_env()
 
     # ------------------------------------------------------------------ util
     def _actor(self, username):
@@ -357,6 +363,29 @@ class Gateway:
         if len(content) > 20 * 1024 * 1024:
             raise ApiError(413, "file_too_large", "File maksimal 20 MB.")
         staging = self.storage.save_upload(filename, content)
+        # Pindai SEBELUM masuk antrean: file terinfeksi langsung dibuang dari
+        # staging dan tidak pernah tercatat sebagai permintaan dokumen baru.
+        scan = self.scanner.scan(self.storage.staging_file(staging))
+        if scan.status == STATUS_INFECTED:
+            self.storage.drop_staging(staging)
+            self._audit(self.db.conn(), actor["username"], "uploaddoc.blocked",
+                        "new_document_request", "",
+                        {"filename": filename, "scan": scan.as_dict()})
+            raise ApiError(
+                422, "virus_detected",
+                "File ditolak: pemindai virus menemukan malware. "
+                "Bersihkan file lalu unggah ulang.",
+                extra={"scan": scan.as_dict()})
+        if scan.status == STATUS_UNAVAILABLE and self.scanner.required:
+            self.storage.drop_staging(staging)
+            self._audit(self.db.conn(), actor["username"], "uploaddoc.scan_failed",
+                        "new_document_request", "",
+                        {"filename": filename, "scan": scan.as_dict()})
+            raise ApiError(
+                503, "antivirus_unavailable",
+                "Pemindai virus tidak tersedia, unggahan ditolak sementara. "
+                "Hubungi IT untuk memeriksa ClamAV.",
+                extra={"scan": scan.as_dict()})
         title = (title or "").strip() or filename
         reason = (reason or "").strip()
         now = clock.iso(self.now())
@@ -367,17 +396,20 @@ class Gateway:
             if doc_type is None:
                 self.storage.drop_staging(staging)
                 raise ApiError(404, "not_found", "Tipe dokumen tidak ditemukan.")
+        scanned_at = clock.iso(self.now())
         with self.db.write() as conn:
             conn.execute(
                 "INSERT INTO new_document_requests (requester, original_filename,"
-                " stored_path, doc_type_id, title, reason, status, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?)",
+                " stored_path, doc_type_id, title, reason, status, scan_status,"
+                " scan_engine, scan_detail, scanned_at, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?)",
                 (actor["username"], filename, staging, doc_type_id, title, reason,
-                 now))
+                 scan.status, scan.engine, scan.detail, scanned_at, now))
             rid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
         self._audit(self.db.conn(), actor["username"], "uploaddoc.created",
                     "new_document_request", str(rid),
-                    {"filename": filename, "doc_type_id": doc_type_id})
+                    {"filename": filename, "doc_type_id": doc_type_id,
+                     "scan": scan.as_dict()})
         return self._new_doc_request_payload(
             self.db.conn().execute(
                 "SELECT * FROM new_document_requests WHERE id = ?", (rid,)).fetchone())
@@ -512,6 +544,12 @@ class Gateway:
             "doc_code": row["doc_code"],
             "reviewed_by": row["reviewed_by"],
             "reviewer_note": row["reviewer_note"],
+            "scan": {
+                "status": row["scan_status"],
+                "engine": row["scan_engine"],
+                "detail": row["scan_detail"],
+                "scanned_at": row["scanned_at"],
+            },
             "created_at": row["created_at"],
         }
 

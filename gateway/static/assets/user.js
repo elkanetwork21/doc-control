@@ -338,9 +338,15 @@ function renderUploads() {
       const result = u.status === "APPROVED"
         ? `<span class="mono">${esc(u.doc_code)}</span> <span class="muted small">(${esc(u.department)})</span>`
         : (u.status === "REJECTED" ? esc(u.reviewer_note || "ditolak") : "menunggu tinjauan");
+      const scan = u.scan || {};
+      const scanInfo = scan.status === "CLEAN"
+        ? `<div class="cell-meta">Pemindaian ${esc(scan.engine || "ClamAV")}: bersih</div>`
+        : (scan.status === "SKIPPED" || scan.status === "UNAVAILABLE"
+          ? '<div class="cell-meta">Belum dipindai antivirus</div>' : "");
       return `<tr><td><div class="cell-title">${esc(u.title || u.original_filename)}</div>` +
         `<div class="cell-meta">${esc(u.original_filename)}</div></td>` +
-        `<td>${type}</td><td>${badge(u.status)}</td><td>${result}</td></tr>`;
+        `<td>${type}</td><td>${badge(u.status)}</td>` +
+        `<td>${result}${scanInfo}</td></tr>`;
     }).join("") + '</tbody></table></div>';
 }
 
@@ -496,7 +502,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const submit = document.getElementById("uploadSubmit");
     Upload.busy = true;
-    if (submit) { submit.disabled = true; submit.textContent = "Mengunggah…"; }
+    if (submit) { submit.disabled = true; submit.textContent = "Mengunggah & memindai…"; }
     try {
       const b64 = await fileToBase64(file);
       await api("api/documents/upload", {

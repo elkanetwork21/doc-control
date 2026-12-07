@@ -37,7 +37,11 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
 - Penjelajah dokumen untuk Dokumen Control: buka file (PDF/gambar tampil di
   tab, Office diunduh), buat folder, ganti nama folder/file, dan pindah file
   antar folder. Path dokumen di database ikut diperbarui.
-- Skrip demo + 24 test end-to-end.
+- **Pemindaian antivirus (ClamAV)** sebelum dokumen baru masuk antrean: file
+  terinfeksi langsung dibuang dari staging, ditolak `422 virus_detected`, dan
+  dicatat di audit. Hasil pindai (bersih/skipped/tidak tersedia) tampil di UI.
+  Bisa lewat daemon `clamd` (cepat) atau binary `clamscan`.
+- Skrip demo + 36 test (end-to-end + unit pemindai virus).
 
 ## Coba cepat
 
@@ -48,6 +52,11 @@ python3 run.py --data-dir ./data --port 8099 --host 0.0.0.0 --seed \
 # buka http://localhost:8099
 # --smb-base opsional: path SMB (atau drive W:) yang ditampilkan di kartu sesi
 ```
+
+Unggah dokumen baru dipindai ClamAV lebih dulu. Kalau ClamAV belum dipasang di
+mesin itu, jalankan dengan `DOCGW_AV_MODE=off` (pemindaian dilewati dan UI
+menandai “belum dipindai”) atau pasang ClamAV lalu pakai `DOCGW_AV_MODE=clamd`.
+Untuk produksi lihat **[docs/INSTALL-NAS.md](docs/INSTALL-NAS.md)**.
 
 Halaman:
 
@@ -146,7 +155,7 @@ token, dan submit — jadi bukan hanya filter tampilan.
 
 | Method | Path | Role | Fungsi |
 |---|---|---|---|
-| GET | `/api/health` | - | health check |
+| GET | `/api/health` | - | health check + status pemindai (`antivirus`: mode, engine, required) |
 | GET | `/api/config` | user | `work_smb_base` + `doc_smb_base` untuk path SMB di UI |
 | POST | `/api/settings` | ADMIN | `{doc_smb_base?, work_smb_base?}` — path share, langsung dipakai UI & installer |
 | GET | `/api/client/setup.cmd` | - | installer 1 file (`Pasang-EditGateway.cmd`), path WORK-AREA sudah di dalamnya |
@@ -157,6 +166,10 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | GET | `/api/departments?include_inactive=1` | user | daftar departemen |
 | POST | `/api/departments` | ADMIN | `{code, name}` |
 | POST | `/api/departments/:id/update` | ADMIN | `{code?, name?, active?}` — ganti kode ikut cascade |
+| POST | `/api/documents/upload` | user | `{filename, content_base64, doc_type_id, title?, reason?}` — dipindai virus dulu; `422 virus_detected` / `503 antivirus_unavailable` |
+| GET | `/api/new-documents?scope=mine\|pending\|all` | user / DC | antrean dokumen baru + hasil pindai |
+| POST | `/api/new-documents/:id/approve` | DC/ADMIN | `{department, doc_code?}` — pindahkan file yang sudah lolos pindai |
+| POST | `/api/new-documents/:id/reject` | DC/ADMIN | `{note}` |
 | GET | `/api/doc-file?path=` | DC/ADMIN | buka/unduh file otoritatif di DOC-CONTROL |
 | POST | `/api/doc-folders` | DC/ADMIN | `{path}` — buat folder |
 | POST | `/api/doc-folders/rename` | DC/ADMIN | `{path, new_name}` |
@@ -259,6 +272,40 @@ dependensi tambahan) dan ditulis ulang oleh `seed.py` / `reset_demo_files()`.
 Kalau Samba mati (sandbox tanpa systemd), jalankan `smbd -D`; konfigurasinya
 `/etc/samba/smb.conf`.
 
+## Pemindaian antivirus (ClamAV)
+
+Semua file yang diunggah lewat **Unggah dokumen baru** dipindai sebelum
+dicatat sebagai permintaan. Kalau terinfeksi, file dihapus dari staging, tidak
+ada baris `new_document_requests` yang dibuat, dan audit mencatat
+`uploaddoc.blocked`. Dokumen yang lolos pindai menyimpan hasilnya di kolom
+`scan_status`/`scan_engine`/`scan_detail`/`scanned_at` dan tampil di antrean
+Dokumen Control.
+
+Konfigurasi lewat environment (semua opsional):
+
+| Variabel | Default | Arti |
+|---|---|---|
+| `DOCGW_AV_MODE` | `auto` | `auto` (coba clamd lalu clamscan), `clamd`, `clamscan`, `off` |
+| `DOCGW_AV_HOST` | `127.0.0.1` | host daemon clamd |
+| `DOCGW_AV_PORT` | `3310` | port clamd |
+| `DOCGW_AV_TIMEOUT` | `30` | detik; batas baca/streaming dan `clamscan` |
+| `DOCGW_AV_BINARY` | `clamscan` | path/nama binary untuk mode clamscan |
+| `DOCGW_AV_REQUIRED` | `1` | `1` = tolak unggahan (`503`) bila pemindai tidak bisa dipakai; `0` = terima tapi tandai `UNAVAILABLE` |
+
+Catatan:
+
+- Mode `clamd` memakai TCP `INSTREAM`, jadi container gateway dan clamd tidak
+  perlu berbagi volume. Ukuran stream default clamd (25 MB) sudah di atas batas
+  unggah 20 MB.
+- `clamscan` menjalankan proses baru per file: sederhana, tapi lebih lambat.
+  Cocok untuk NAS yang tidak boleh menjalankan daemon tambahan.
+- Mode `off` hanya untuk demo: UI menampilkan “Pemindaian: dilewati”.
+- Yang dipindai adalah **unggahan dokumen baru**. File hasil edit (submit sesi)
+  belum dipindai balik — lihat bagian keterbatasan di bawah.
+
+Langkah instalasi ClamAV + seluruh stack di NAS ada di
+**[docs/INSTALL-NAS.md](docs/INSTALL-NAS.md)**.
+
 ## Buka langsung sekali klik (`editgw://`)
 
 Browser tidak mengizinkan halaman http membuka `file://`/UNC secara langsung,
@@ -347,6 +394,7 @@ run.py                  entry point server
 demo.py                 demo alur lewat API
 gateway/db.py           skema SQLite + koneksi per-thread (BEGIN IMMEDIATE)
 gateway/service.py      aturan: request, token, checkout, submit, expiry
+gateway/antivirus.py    pemindaian ClamAV (clamd/clamscan) untuk unggahan
 gateway/storage.py      operasi file: copy out/in, snapshot, konflik, arsip
 gateway/server.py       HTTP API + serve UI
 gateway/worker.py       worker expiry
@@ -362,6 +410,8 @@ gateway/static/assets/app.css      hasil build Tailwind (di-commit)
 gateway/static/assets/app.js       API client, dialog, toast, countdown
 gateway/static/assets/*.js         logika per halaman
 tests/test_flow.py      test end-to-end
+tests/test_antivirus.py test unit pemindai virus (tanpa ClamAV)
+docs/INSTALL-NAS.md     panduan instalasi di NAS (Docker + ClamAV)
 Dockerfile, docker-compose.yml
 ```
 
@@ -383,9 +433,16 @@ Docker (sudah diuji build + run, lihat catatan di bawah):
 docker compose up -d --build     # http://127.0.0.1:8080
 ```
 
+Compose ikut menjalankan **ClamAV** (`clamav/clamav:stable`) dan gateway
+menunggu daemon itu sehat sebelum start, jadi unggahan selalu punya pemindai.
+Start pertama mengunduh basis signature (~300 MB, 2-5 menit) ke volume
+`clamav-db`. Tanpa Docker, pasang ClamAV di host lalu jalankan gateway dengan
+`DOCGW_AV_MODE=clamd`; untuk demo cepat boleh `DOCGW_AV_MODE=off`.
+
 Di Container Manager, ganti mount `./data` dengan bind ke dua share asli
 (contohnya ada sebagai komentar di `docker-compose.yml`), lalu jalankan proses
-sebagai UID yang punya ACL RW hanya di kedua share itu.
+sebagai UID yang punya ACL RW hanya di kedua share itu. Panduan lengkapnya:
+**[docs/INSTALL-NAS.md](docs/INSTALL-NAS.md)**.
 
 ## Yang sengaja belum ada (jangan dikira sudah aman)
 
@@ -394,8 +451,9 @@ sebagai UID yang punya ACL RW hanya di kedua share itu.
 - **HTTPS**: belum ada TLS/redirect.
 - **Notifikasi**: belum ada email/WhatsApp saat approve atau H-1 expiry
   (sudah ada titik integrasinya di `_audit`/worker).
-- **Antivirus**: file hasil submit belum dipindai (rencana: ClamAV sebelum
-  `write_back`).
+- **Antivirus**: unggahan dokumen baru sudah dipindai ClamAV; file hasil edit
+  yang ditulis balik lewat submit **belum** dipindai (rencana: pindai staging
+  hasil edit sebelum `write_back`).
 - **Editor in-browser**: tidak ada editor dokumen di browser. User membuka
   file kerja dari share SMB di aplikasi desktop (Word/Excel) lewat helper
   `editgw://`. "1x edit" berarti satu sesi checkout, bukan satu kali save.
@@ -405,7 +463,12 @@ sebagai UID yang punya ACL RW hanya di kedua share itu.
 
 ## Catatan pengujian di mesin ini
 
-- `python3 -m unittest discover -s tests -v` → **24 test lulus**.
+- `python3 -m unittest discover -s tests -v` → **36 test lulus** (termasuk
+  pemindaian upload: bersih, terinfeksi, pemindai tidak tersedia, dan
+  inisialisasi akun admin produksi tanpa data demo).
+- Pemindaian `clamd` sungguhan tidak diuji di sandbox ini (tidak ada ClamAV);
+  yang diuji adalah parsing balasan clamd dan jalur `clamscan` lewat binary
+  palsu, plus perilaku gagal-tertutup saat pemindai tidak ada.
 - `demo.py` dijalankan ke server `python3 run.py` (port 8099) dan ke container
   (port 8098): token terbit, copy-out, submit, hash berubah, audit tercatat.
 - `docker build` sukses; container dijalankan dengan `--network host` karena

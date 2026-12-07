@@ -133,6 +133,10 @@ CREATE TABLE IF NOT EXISTS new_document_requests (
     reviewer_note    TEXT,
     department       TEXT,
     doc_code         TEXT,
+    scan_status      TEXT NOT NULL DEFAULT 'NOT_SCANNED',
+    scan_engine      TEXT NOT NULL DEFAULT '',
+    scan_detail      TEXT NOT NULL DEFAULT '',
+    scanned_at       TEXT,
     created_at       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ndr_by_status ON new_document_requests(status);
@@ -192,6 +196,17 @@ class Database:
                     "ALTER TABLE users ADD COLUMN department TEXT NOT NULL DEFAULT ''")
             except sqlite3.OperationalError:
                 pass
+            # Migrasi DB lama: hasil pemindaian virus pada unggahan dokumen baru.
+            for column, ddl in (
+                    ("scan_status", "TEXT NOT NULL DEFAULT 'NOT_SCANNED'"),
+                    ("scan_engine", "TEXT NOT NULL DEFAULT ''"),
+                    ("scan_detail", "TEXT NOT NULL DEFAULT ''"),
+                    ("scanned_at", "TEXT")):
+                try:
+                    conn.execute(
+                        f"ALTER TABLE new_document_requests ADD COLUMN {column} {ddl}")
+                except sqlite3.OperationalError:
+                    pass
             conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
                 token TEXT PRIMARY KEY,
                 username TEXT NOT NULL REFERENCES users(username),
