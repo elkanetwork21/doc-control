@@ -500,7 +500,11 @@ if (redeemForm) {
         body: { token: token },
       });
       input.value = "";
+      A.checkouts = [checkout].concat(A.checkouts.filter((row) => row.id !== checkout.id));
+      renderCheckouts();
+      renderKpis();
       toast(`Token diterima. Sesi ${checkout.doc_code} aktif sampai ${fmtDate(checkout.expires_at)}.`);
+      if (App.showView) App.showView("checkout");
       await load(true);
     } catch (err) {
       toast("Redeem gagal: " + err.message, "err");

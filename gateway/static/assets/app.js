@@ -311,9 +311,6 @@ async function initRolePage(role, reload) {
       App.config = { work_smb_base: null, doc_smb_base: null };
     }
 
-    const refreshBtn = $("refreshBtn");
-    if (refreshBtn) refreshBtn.onclick = () => reload(false);
-
     const logoutBtn = $("logoutBtn");
     if (logoutBtn) logoutBtn.onclick = async () => {
       try { await api("api/logout", { method: "POST", body: { token: App.token } }); } catch (e) {}
@@ -395,14 +392,25 @@ document.addEventListener("click", (event) => {
 
   const panels = Array.from(document.querySelectorAll("[data-view]")).filter((el) => !el.classList.contains("sidebar-link"));
 
-  // Hash lama (bookmark) tetap diarahkan ke halaman gabungannya.
+  // Hash lama (bookmark) tetap diarahkan ke halaman gabungannya, tapi hanya
+  // kalau halaman target memang ada di halaman ini. Contoh: "sesi" adalah
+  // halaman sendiri di ruang pegawai, jangan dialihkan ke "permintaan"
+  // (halaman itu hanya ada di Dokumen Control).
   const VIEW_ALIAS = {
     pemeliharaan: "setting", helper: "setting",
     antrean: "permintaan", sesi: "permintaan", riwayat: "permintaan",
   };
 
+  function resolveView(rawView) {
+    const target = VIEW_ALIAS[rawView];
+    if (target && panels.some((el) => el.getAttribute("data-view") === target)) {
+      return target;
+    }
+    return rawView;
+  }
+
   function showView(rawView) {
-    const view = VIEW_ALIAS[rawView] || rawView;
+    const view = resolveView(rawView);
     panels.forEach((el) => {
       el.style.display = (el.getAttribute("data-view") === view) ? "" : "none";
     });
@@ -427,6 +435,14 @@ document.addEventListener("click", (event) => {
       e.preventDefault();
       showView(a.getAttribute("data-view"));
     });
+  });
+
+  // Halaman lain boleh pindah tab lewat App.showView("sesi"), mis. setelah redeem token.
+  App.showView = showView;
+
+  window.addEventListener("hashchange", () => {
+    const next = (location.hash || "").replace(/^#/, "");
+    if (next) showView(next);
   });
 
   const initial = (location.hash || "").replace(/^#/, "") || (links[0] ? links[0].getAttribute("data-view") : "");

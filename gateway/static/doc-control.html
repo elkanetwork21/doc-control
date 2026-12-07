@@ -32,9 +32,7 @@
   <span class="spacer"></span>
   <span class="who" id="whoami">—</span>
   <div class="flex items-center gap-1.5">
-    <button class="btn ghost sm" id="refreshBtn" type="button" title="Muat ulang data">Muat ulang</button>
     <button class="btn ghost sm hide" type="button" data-pwa-install>Pasang app</button>
-    <a class="btn ghost sm" href="index.html">Ganti peran</a>
     <button class="btn sm" type="button" id="logoutBtn">Keluar</button>
   </div>
 </header>
@@ -43,12 +41,48 @@
   <aside class="sidebar" aria-label="Navigasi">
     <div class="sidebar-title">Menu dokumen control</div>
     <nav class="sidebar-nav">
-      <a href="#ringkasan" data-view="ringkasan" class="sidebar-link">Ringkasan</a>
-      <a href="#dokbaru" data-view="dokbaru" class="sidebar-link">Dokumen baru</a>
-      <a href="#penjelajah" data-view="penjelajah" class="sidebar-link">Penjelajah file</a>
-      <a href="#permintaan" data-view="permintaan" class="sidebar-link">Permintaan &amp; sesi</a>
-      <a href="#audit" data-view="audit" class="sidebar-link">Audit trail</a>
+      <a href="#ringkasan" data-view="ringkasan" class="sidebar-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+        </svg>
+        Ringkasan
+      </a>
+      <a href="#dokbaru" data-view="dokbaru" class="sidebar-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path>
+          <path d="M14 3v5h5"></path>
+          <path d="M12 12v5M9.5 14.5h5"></path>
+        </svg>
+        Dokumen baru
+      </a>
+      <a href="#penjelajah" data-view="penjelajah" class="sidebar-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 8a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+        </svg>
+        Penjelajah file
+      </a>
+      <a href="#permintaan" data-view="permintaan" class="sidebar-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 13h4l1.5 2.5h5L16 13h4"></path>
+          <path d="M5.5 4.5h13l1.5 8.5v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4z"></path>
+        </svg>
+        Permintaan &amp; sesi
+      </a>
+      <a href="#audit" data-view="audit" class="sidebar-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 6h13M8 12h13M8 18h13"></path>
+          <path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"></path>
+        </svg>
+        Audit trail
+      </a>
     </nav>
+    <div class="sidebar-foot">
+      <b>Gateway aktif</b>
+      <span>Mode POC · audit trail append-only, token tidak pernah tercatat mentah.</span>
+    </div>
   </aside>
 
   <main class="wrap">
@@ -63,28 +97,6 @@
     </div>
 
     <div class="kpis" id="kpis" data-view="ringkasan"></div>
-
-    <section class="card hide" id="tokenPanel" data-view="ringkasan">
-      <div class="token-box mb-0">
-        <div class="row-between">
-          <strong>Token terbit — tampil sekali</strong>
-          <span class="badge s-APPROVED"><i></i>APPROVED</span>
-        </div>
-        <div class="token-value" id="tokenValue"></div>
-        <div class="row-between">
-          <div class="small muted" id="tokenMeta"></div>
-          <div class="row">
-            <button class="btn sm" type="button" id="copyTokenBtn">Salin token</button>
-            <button class="btn ghost sm" type="button" id="hideTokenBtn">Sembunyikan</button>
-          </div>
-        </div>
-        <p class="small muted mt-2">
-          Berlaku sampai <span class="countdown" id="tokenExpiry" data-expires="">—</span>.
-          Kirim ke pemohon lewat kanal tepercaya; token tidak disimpan dalam bentuk terbaca dan
-          tidak muncul lagi setelah ditutup atau halaman dimuat ulang.
-        </p>
-      </div>
-    </section>
 
     <section class="card" data-view="ringkasan">
       <div class="card-head">
@@ -115,6 +127,28 @@
         <button class="btn ghost sm" type="button" id="refreshTreeBtn">Muat ulang</button>
       </div>
       <div id="docTree" class="file-tree"></div>
+    </section>
+
+    <section class="card hide" id="tokenPanel" data-view="permintaan">
+      <div class="token-box mb-0">
+        <div class="row-between">
+          <strong>Token terbit — tampil sekali</strong>
+          <span class="badge s-APPROVED"><i></i>APPROVED</span>
+        </div>
+        <div class="token-value" id="tokenValue"></div>
+        <div class="row-between">
+          <div class="small muted" id="tokenMeta"></div>
+          <div class="row">
+            <button class="btn sm" type="button" id="copyTokenBtn">Salin token</button>
+            <button class="btn ghost sm" type="button" id="hideTokenBtn">Sembunyikan</button>
+          </div>
+        </div>
+        <p class="small muted mt-2">
+          Berlaku sampai <span class="countdown" id="tokenExpiry" data-expires="">—</span>.
+          Kirim ke pemohon lewat kanal tepercaya; token tidak disimpan dalam bentuk terbaca dan
+          tidak muncul lagi setelah ditutup atau halaman dimuat ulang.
+        </p>
+      </div>
     </section>
 
     <div class="grid-2 items-stretch">
@@ -189,14 +223,16 @@
         </table>
       </div>
     </section>
+
+    <footer class="foot">
+      <span class="foot-brand">EditGateway · POC</span>
+      <span class="foot-sep"></span>
+      <span>Persetujuan di sini tidak mengubah ACL NAS — akses tulis hanya dimiliki service account gateway.</span>
+    </footer>
   </main>
 </div>
 
 <dialog id="dlg"></dialog>
-
-<footer class="foot">
-  Persetujuan di sini tidak mengubah ACL NAS. Akses tulis hanya dimiliki service account gateway.
-</footer>
 
 <script src="assets/app.js"></script>
 <script src="assets/pwa-install.js"></script>

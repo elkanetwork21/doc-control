@@ -32,9 +32,7 @@
   <span class="spacer"></span>
   <span class="who" id="whoami">—</span>
   <div class="flex items-center gap-1.5">
-    <button class="btn ghost sm" id="refreshBtn" type="button" title="Muat ulang data">Muat ulang</button>
     <button class="btn ghost sm hide" type="button" data-pwa-install>Pasang app</button>
-    <a class="btn ghost sm" href="index.html">Ganti peran</a>
     <button class="btn sm" type="button" id="logoutBtn">Keluar</button>
   </div>
 </header>
@@ -43,13 +41,42 @@
   <aside class="sidebar" aria-label="Navigasi">
     <div class="sidebar-title">Menu pegawai</div>
     <nav class="sidebar-nav">
-      <a href="#ringkasan" data-view="ringkasan" class="sidebar-link">Ringkasan</a>
-      <a href="#dokumen" data-view="dokumen" class="sidebar-link">Dokumen</a>
-      <a href="#sesi" data-view="sesi" class="sidebar-link">Sesi edit</a>
-      <a href="#redeem" data-view="redeem" class="sidebar-link">Tukar token</a>
-      <a href="#unggah" data-view="unggah" class="sidebar-link">Unggah baru</a>
-      <a href="#riwayat" data-view="riwayat" class="sidebar-link">Riwayat</a>
+      <a href="#dokumen" data-view="dokumen" class="sidebar-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path>
+          <path d="M14 3v5h5"></path>
+          <path d="M9 13h6M9 17h4"></path>
+        </svg>
+        Dokumen
+      </a>
+      <a href="#sesi" data-view="sesi" class="sidebar-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="15" r="4"></circle>
+          <path d="m10.85 12.15 7.4-7.4a1.4 1.4 0 0 1 2 2l-7.4 7.4"></path>
+          <path d="m15.5 8.5 2 2"></path>
+        </svg>
+        Sesi &amp; token
+      </a>
+      <a href="#unggah" data-view="unggah" class="sidebar-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 16V4"></path>
+          <path d="m7 9 5-5 5 5"></path>
+          <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
+        </svg>
+        Unggah baru
+      </a>
+      <a href="#riwayat" data-view="riwayat" class="sidebar-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"></circle>
+          <path d="M12 7v5l3 2"></path>
+        </svg>
+        Riwayat
+      </a>
     </nav>
+    <div class="sidebar-foot">
+      <b>NAS tetap read-only</b>
+      <span>Pegawai hanya mengedit salinan di work area lewat token dan sesi yang disetujui.</span>
+    </div>
   </aside>
 
   <main class="wrap">
@@ -57,67 +84,69 @@
       <div>
         <h1>Ruang pegawai</h1>
         <p class="lead">
-          Dokumen di NAS tetap read-only. Ajukan izin edit, tukar token dari Dokumen Control,
-          lalu kerjakan salinan di work area dan submit lewat gateway.
+          Ajukan izin edit, tukar token dari Dokumen Control, kerjakan salinan di work area,
+          lalu submit lewat gateway. Dokumen asli di NAS tidak pernah dibuka langsung.
         </p>
       </div>
     </div>
 
-    <div class="kpis" id="kpis" data-view="ringkasan"></div>
+    <div class="kpis" id="kpis"></div>
 
-    <div class="grid-2">
-      <section class="card" data-view="dokumen">
+    <section class="card" data-view="dokumen">
+      <div class="card-head">
+        <h2>Dokumen</h2>
+        <span class="hint">read-only untuk pegawai</span>
+        <span class="spacer"></span>
+        <input id="docSearch" class="max-w-[240px]" type="search" placeholder="Cari kode, judul, divisi…" aria-label="Cari dokumen">
+      </div>
+      <div class="toolbar mb-3">
+        <div class="seg" id="docFilters">
+          <button type="button" data-filter="ALL" class="is-on">Semua <span id="cAll">0</span></button>
+          <button type="button" data-filter="AVAILABLE">Tersedia <span id="cAvailable">0</span></button>
+          <button type="button" data-filter="CHECKED_OUT">Diedit <span id="cLocked">0</span></button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Dokumen</th><th class="hidden sm:table-cell">Divisi</th><th>Status</th><th class="right">Aksi</th></tr>
+          </thead>
+          <tbody id="docRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="grid-sesi" data-view="sesi">
+      <section class="card">
         <div class="card-head">
-          <h2>Dokumen</h2>
-          <span class="hint">read-only untuk pegawai</span>
-          <span class="spacer"></span>
-          <input id="docSearch" class="max-w-[220px]" type="search" placeholder="Cari kode, judul, divisi…" aria-label="Cari dokumen">
+          <h2>Sesi edit aktif</h2>
+          <span class="hint">buka langsung di Word/Excel</span>
         </div>
-        <div class="toolbar mb-3">
-          <div class="seg" id="docFilters">
-            <button type="button" data-filter="ALL" class="is-on">Semua <span id="cAll">0</span></button>
-            <button type="button" data-filter="AVAILABLE">Tersedia <span id="cAvailable">0</span></button>
-            <button type="button" data-filter="CHECKED_OUT">Diedit <span id="cLocked">0</span></button>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Dokumen</th><th>Divisi</th><th>Status</th><th class="right">Aksi</th></tr>
-            </thead>
-            <tbody id="docRows"></tbody>
-          </table>
-        </div>
+        <div id="sessions"></div>
       </section>
 
-      <div class="stack">
-        <section class="card" data-view="sesi">
-          <div class="card-head">
-            <h2>Sesi edit saya</h2>
-            <span class="hint">buka langsung di Word/Excel</span>
-          </div>
-          <div id="sessions"></div>
-        </section>
-
-        <section class="card" data-view="redeem">
-          <div class="card-head">
-            <h2>Tukar token</h2>
-            <span class="hint">sekali pakai</span>
-          </div>
-          <form id="redeemForm">
-            <label class="field" for="tokenInput">
+      <section class="card">
+        <div class="card-head">
+          <h2>Tukar token</h2>
+          <span class="hint">sekali pakai</span>
+        </div>
+        <form id="redeemForm" class="grid gap-3.5">
+          <div class="redeem-panel">
+            <label class="field mb-0" for="tokenInput">
               <span>Token dari Dokumen Control</span>
-              <input id="tokenInput" class="mono uppercase tracking-[0.08em]" placeholder="DC-XXXX-XXXX-XXXX"
+              <input id="tokenInput" class="token-input" placeholder="DC-XXXX-XXXX-XXXX"
                      autocomplete="off" spellcheck="false">
             </label>
             <button class="btn primary w-full" type="submit">Redeem token</button>
-            <p class="muted small mt-2.5">
-              Satu token hanya berlaku untuk satu sesi edit. Setelah redeem, Anda punya batas waktu
-              sesuai durasi yang disetujui untuk mengerjakan file salinan.
-            </p>
-          </form>
-        </section>
-      </div>
+            <span class="small muted">Satu token = satu sesi edit. Batas waktunya mengikuti durasi yang disetujui.</span>
+          </div>
+          <ol class="upload-steps">
+            <li><b>1.</b><span>Minta edit dari halaman Dokumen, lalu tunggu persetujuan.</span></li>
+            <li><b>2.</b><span>Dokumen Control mengirim token ke kanal tepercaya.</span></li>
+            <li><b>3.</b><span>Tempel token di atas — file salinan dan tombol Buka file muncul di kiri.</span></li>
+          </ol>
+        </form>
+      </section>
     </div>
 
     <section class="card" data-view="unggah">
@@ -125,31 +154,57 @@
         <h2>Unggah dokumen baru</h2>
         <span class="hint">perlu persetujuan Dokumen Control</span>
       </div>
-      <form id="uploadForm">
-        <div class="grid gap-2.5 sm:grid-cols-2">
-          <label class="field mb-0">
-            <span>File</span>
-            <input id="uploadFile" type="file" required>
-          </label>
-          <label class="field mb-0">
-            <span>Tipe dokumen</span>
-            <select id="uploadType" required></select>
-          </label>
+      <form id="uploadForm" class="upload-form" novalidate>
+        <div class="upload-grid">
+          <div>
+            <div class="upload-drop" id="uploadDrop" tabindex="0" role="button"
+                 aria-label="Tarik file ke sini atau klik untuk memilih file">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 16V4"></path>
+                <path d="m7 9 5-5 5 5"></path>
+                <path d="M20 16v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2"></path>
+              </svg>
+              <b>Tarik file ke sini</b>
+              <span>atau klik untuk memilih file</span>
+              <span class="text-slate-400">PDF, DOCX, XLSX, PPTX · maksimal 20 MB</span>
+              <input id="uploadFile" type="file" class="sr-only"
+                     accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.jpg,.jpeg,.png">
+            </div>
+            <div class="upload-file hide" id="uploadFileInfo">
+              <span class="ext" id="uploadFileExt">FILE</span>
+              <span class="meta">
+                <b id="uploadFileName">—</b>
+                <span id="uploadFileMeta"></span>
+              </span>
+              <button class="btn ghost sm" type="button" id="uploadFileClear">Ganti</button>
+            </div>
+          </div>
+          <div class="grid gap-3">
+            <label class="field mb-0" for="uploadType">
+              <span>Tipe dokumen</span>
+              <select id="uploadType" required></select>
+            </label>
+            <label class="field mb-0" for="uploadTitle">
+              <span>Judul</span>
+              <input id="uploadTitle" placeholder="Terisi otomatis dari nama file">
+            </label>
+            <label class="field mb-0" for="uploadReason">
+              <span>Alasan / keterangan</span>
+              <textarea id="uploadReason" rows="3" placeholder="Contoh: SOP baru untuk penerimaan barang"></textarea>
+            </label>
+          </div>
         </div>
-        <label class="field mt-3">
-          <span>Judul</span>
-          <input id="uploadTitle" placeholder="Judul dokumen (opsional)">
-        </label>
-        <label class="field">
-          <span>Alasan / keterangan</span>
-          <textarea id="uploadReason" rows="2" placeholder="Mengapa dokumen ini dibuat"></textarea>
-        </label>
-        <button class="btn primary mt-3 w-full" type="submit">Unggah untuk persetujuan</button>
+        <div class="upload-actions">
+          <p class="small muted">Unggahan ditinjau Dokumen Control sebelum dokumen diterbitkan.</p>
+          <button class="btn primary" type="submit" id="uploadSubmit">Unggah untuk persetujuan</button>
+        </div>
       </form>
-      <div class="mt-4">
-        <div class="card-head"><h3 class="text-[12.5px]">Permintaan unggahan saya</h3></div>
-        <div id="uploadList"></div>
+      <div class="divider my-4"></div>
+      <div class="card-head mb-3">
+        <h2 class="text-[12.5px]">Permintaan unggahan saya</h2>
+        <span class="hint" id="uploadCount"></span>
       </div>
+      <div id="uploadList"></div>
     </section>
 
     <section class="card" data-view="riwayat">
@@ -159,14 +214,16 @@
       </div>
       <div id="requestHistory"></div>
     </section>
+
+    <footer class="foot">
+      <span class="foot-brand">EditGateway · POC</span>
+      <span class="foot-sep"></span>
+      <span>NAS tetap read-only — perubahan hanya lewat sesi edit yang disetujui Dokumen Control.</span>
+    </footer>
   </main>
 </div>
 
 <dialog id="dlg"></dialog>
-
-<footer class="foot">
-  Pemisahan tampilan bukan pengganti otorisasi server. Semua aksi tetap diperiksa role di backend.
-</footer>
 
 <script src="assets/app.js"></script>
 <script src="assets/pwa-install.js"></script>

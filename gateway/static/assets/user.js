@@ -29,7 +29,6 @@ async function load(quiet) {
     U.types = types.document_types || [];
     U.uploads = uploads.requests || [];
     render();
-    renderUploads();
   } catch (err) {
     if (!quiet) toast("Gagal memuat data: " + err.message, "err");
   }
@@ -88,7 +87,7 @@ function renderDocs() {
 
   const tbody = document.getElementById("docRows");
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="4"><div class="empty">Tidak ada dokumen yang cocok.</div></td></tr>';
+    tbody.innerHTML = '<tr><td colspan="3"><div class="empty">Tidak ada dokumen yang cocok.</div></td></tr>';
     return;
   }
 
@@ -99,7 +98,7 @@ function renderDocs() {
     return "<tr>" +
       `<td><div class="cell-title mono">${esc(doc.doc_code)}</div>` +
       `<div class="cell-meta">${esc(doc.title)}</div></td>` +
-      `<td>${esc(doc.department || "—")}</td>` +
+      `<td class="hidden sm:table-cell">${esc(doc.department || "—")}</td>` +
       `<td>${badge(doc.status)}</td>` +
       `<td class="right">${action}</td>` +
       "</tr>";
@@ -161,7 +160,8 @@ function renderSessions() {
   const box = document.getElementById("sessions");
   if (!active.length) {
     box.innerHTML = `<div class="empty"><strong>Belum ada sesi edit</strong>` +
-      "Setelah token di-redeem, file salinan muncul di sini beserta sisa waktunya.</div>";
+      "Redeem token di panel sebelah untuk membuka file salinan beserta sisa waktunya." +
+      "<div class=\"mt-2\"><a class=\"btn sm\" href=\"#dokumen\">Lihat dokumen</a></div></div>";
     return;
   }
 
@@ -244,6 +244,14 @@ function cancelCheckout(id) {
 }
 
 /* ---------------------------------------------------------------- redeem */
+const tokenField = document.getElementById("tokenInput");
+if (tokenField) {
+  tokenField.addEventListener("input", () => {
+    const clean = tokenField.value.toUpperCase().replace(/[^A-Z0-9-]/g, "");
+    if (clean !== tokenField.value) tokenField.value = clean;
+  });
+}
+
 document.getElementById("redeemForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   const input = document.getElementById("tokenInput");
@@ -258,7 +266,12 @@ document.getElementById("redeemForm").addEventListener("submit", async (event) =
       body: { token: token },
     });
     input.value = "";
+    // Tampilkan sesi barunya langsung, tanpa menunggu reload berikutnya.
+    U.checkouts = [checkout].concat(U.checkouts.filter((row) => row.id !== checkout.id));
+    renderSessions();
+    renderKpis();
     toast(`Token diterima. Sesi ${checkout.doc_code} aktif sampai ${fmtDate(checkout.expires_at)}.`);
+    if (App.showView) App.showView("sesi");
     await load(true);
   } catch (err) {
     toast("Redeem gagal: " + err.message, "err");
@@ -266,31 +279,112 @@ document.getElementById("redeemForm").addEventListener("submit", async (event) =
 });
 
 /* ------------------------------------------------------------- uploads */
+const UPLOAD_LIMIT = 20 * 1024 * 1024;
+const Upload = { file: null, titleEdited: false, busy: false };
+
 function renderUploadForm() {
   const sel = document.getElementById("uploadType");
   if (!sel) return;
   const current = sel.value;
-  sel.innerHTML = U.types.map((t) =>
-    `<option value="${esc(t.id)}">${esc(t.code)} - ${esc(t.name)}</option>`).join("");
+  if (!U.types.length) {
+    sel.innerHTML = '<option value="">Belum ada tipe dokumen</option>';
+    syncUploadSubmit();
+    return;
+  }
+  sel.innerHTML = '<option value="" disabled selected>Pilih tipe dokumen…</option>' +
+    U.types.map((t) =>
+      `<option value="${esc(t.id)}">${esc(t.code)} — ${esc(t.name)}</option>`).join("");
   if (current) sel.value = current;
+  syncUploadSubmit();
 }
 
 function renderUploads() {
   const box = document.getElementById("uploadList");
   if (!box) return;
+  const countEl = document.getElementById("uploadCount");
+  if (countEl) countEl.textContent = U.uploads.length ? U.uploads.length + " permintaan" : "";
   if (!U.uploads.length) {
-    box.innerHTML = '<div class="empty">Belum ada unggahan.</div>';
+    box.innerHTML = '<div class="empty"><strong>Belum ada unggahan</strong>' +
+      "File yang Anda unggah akan tampil di sini beserta hasil tinjauan.</div>";
     return;
   }
   box.innerHTML = '<div class="table-wrap"><table><thead><tr><th>File</th><th>Tipe</th><th>Status</th><th>Hasil</th></tr></thead><tbody>' +
     U.uploads.map((u) => {
       const type = u.doc_type ? esc(u.doc_type.code) : "—";
       const result = u.status === "APPROVED"
-        ? `<span class="mono">${esc(u.doc_code)}</span> (${esc(u.department)})`
-        : (u.status === "REJECTED" ? esc(u.reviewer_note || "ditolak") : "menunggu");
-      return `<tr><td>${esc(u.original_filename)}<div class="cell-meta">${esc(u.title)}</div></td>` +
+        ? `<span class="mono">${esc(u.doc_code)}</span> <span class="muted small">(${esc(u.department)})</span>`
+        : (u.status === "REJECTED" ? esc(u.reviewer_note || "ditolak") : "menunggu tinjauan");
+      return `<tr><td><div class="cell-title">${esc(u.title || u.original_filename)}</div>` +
+        `<div class="cell-meta">${esc(u.original_filename)}</div></td>` +
         `<td>${type}</td><td>${badge(u.status)}</td><td>${result}</td></tr>`;
     }).join("") + '</tbody></table></div>';
+}
+
+function prettyBytes(bytes) {
+  if (typeof bytes !== "number" || Number.isNaN(bytes)) return "—";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1).replace(".0", "") + " MB";
+}
+
+function fileExt(name) {
+  const match = String(name || "").match(/\.([A-Za-z0-9]+)$/);
+  return match ? match[1].toUpperCase() : "FILE";
+}
+
+function titleFromFilename(name) {
+  const base = String(name || "")
+    .replace(/\.[^.]+$/, "")
+    .replace(/[_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!base) return "";
+  return base.charAt(0).toUpperCase() + base.slice(1);
+}
+
+function syncUploadSubmit() {
+  const submit = document.getElementById("uploadSubmit");
+  if (!submit) return;
+  const typeEl = document.getElementById("uploadType");
+  const file = Upload.file;
+  const ready = !!file && file.size <= UPLOAD_LIMIT && !!(typeEl && typeEl.value);
+  submit.disabled = Upload.busy || !ready;
+}
+
+function setUploadFile(file) {
+  Upload.file = file || null;
+  const info = document.getElementById("uploadFileInfo");
+  const title = document.getElementById("uploadTitle");
+  if (info) info.classList.toggle("hide", !file);
+  if (!file) {
+    if (title && !Upload.titleEdited) title.value = "";
+    syncUploadSubmit();
+    return;
+  }
+  const ext = fileExt(file.name);
+  const tooBig = file.size > UPLOAD_LIMIT;
+  const extEl = document.getElementById("uploadFileExt");
+  const nameEl = document.getElementById("uploadFileName");
+  const metaEl = document.getElementById("uploadFileMeta");
+  if (extEl) extEl.textContent = ext;
+  if (nameEl) nameEl.textContent = file.name;
+  if (metaEl) {
+    metaEl.textContent = tooBig
+      ? prettyBytes(file.size) + " · melebihi batas 20 MB"
+      : prettyBytes(file.size) + " · siap diunggah";
+    metaEl.classList.toggle("text-rose-600", tooBig);
+  }
+  if (title && !Upload.titleEdited) title.value = titleFromFilename(file.name);
+  syncUploadSubmit();
+}
+
+function resetUploadForm() {
+  const form = document.getElementById("uploadForm");
+  const fileInput = document.getElementById("uploadFile");
+  if (form) form.reset();
+  if (fileInput) fileInput.value = "";
+  Upload.titleEdited = false;
+  setUploadFile(null);
 }
 
 async function fileToBase64(file) {
@@ -309,11 +403,76 @@ async function fileToBase64(file) {
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("uploadForm");
   if (!form) return;
+
+  const drop = document.getElementById("uploadDrop");
+  const fileInput = document.getElementById("uploadFile");
+  const titleInput = document.getElementById("uploadTitle");
+  const clearBtn = document.getElementById("uploadFileClear");
+
+  if (fileInput) {
+    fileInput.addEventListener("change", () => {
+      setUploadFile(fileInput.files && fileInput.files[0]);
+    });
+  }
+
+  if (drop && fileInput) {
+    drop.addEventListener("click", (event) => {
+      if (event.target === fileInput) return;
+      fileInput.click();
+    });
+    drop.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        fileInput.click();
+      }
+    });
+    ["dragenter", "dragover"].forEach((name) => {
+      drop.addEventListener(name, (event) => {
+        event.preventDefault();
+        drop.classList.add("is-drag");
+      });
+    });
+    ["dragleave", "dragend"].forEach((name) => {
+      drop.addEventListener(name, () => drop.classList.remove("is-drag"));
+    });
+    drop.addEventListener("drop", (event) => {
+      event.preventDefault();
+      drop.classList.remove("is-drag");
+      const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+      if (file) setUploadFile(file);
+    });
+  }
+
+  if (clearBtn && fileInput) {
+    clearBtn.addEventListener("click", () => {
+      fileInput.value = "";
+      setUploadFile(null);
+      fileInput.click();
+    });
+  }
+
+  if (titleInput) {
+    titleInput.addEventListener("input", () => {
+      Upload.titleEdited = titleInput.value.trim().length > 0;
+    });
+  }
+
+  const typeSelect = document.getElementById("uploadType");
+  if (typeSelect) typeSelect.addEventListener("change", syncUploadSubmit);
+
+  setUploadFile(null);
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const fileInput = document.getElementById("uploadFile");
-    const file = fileInput.files && fileInput.files[0];
-    if (!file) { toast("Pilih file dulu.", "err"); return; }
+    const file = Upload.file;
+    if (!file) { toast("Tarik atau pilih file dulu.", "err"); return; }
+    if (file.size > UPLOAD_LIMIT) { toast("File melebihi batas 20 MB.", "err"); return; }
+    const typeValue = document.getElementById("uploadType").value;
+    if (!typeValue) { toast("Pilih tipe dokumen dulu.", "err"); return; }
+
+    const submit = document.getElementById("uploadSubmit");
+    Upload.busy = true;
+    if (submit) { submit.disabled = true; submit.textContent = "Mengunggah…"; }
     try {
       const b64 = await fileToBase64(file);
       await api("api/documents/upload", {
@@ -321,16 +480,20 @@ document.addEventListener("DOMContentLoaded", () => {
         body: {
           filename: file.name,
           content_base64: b64,
-          doc_type_id: Number(document.getElementById("uploadType").value),
-          title: document.getElementById("uploadTitle").value.trim(),
+          doc_type_id: Number(typeValue),
+          title: document.getElementById("uploadTitle").value.trim() || titleFromFilename(file.name),
           reason: document.getElementById("uploadReason").value.trim(),
         },
       });
       toast("Unggahan dikirim, menunggu persetujuan Dokumen Control.", "ok");
-      form.reset();
+      resetUploadForm();
       await load(true);
     } catch (err) {
       toast(err.message || "Gagal mengunggah.", "err");
+    } finally {
+      Upload.busy = false;
+      if (submit) submit.textContent = "Unggah untuk persetujuan";
+      syncUploadSubmit();
     }
   });
 });
