@@ -316,6 +316,12 @@ terbuka:
 
 Akses pegawai menjadi `https://dokumen.perusahaan.local/`.
 
+Setelah HTTPS aktif, tiap pegawai bisa mengklik **Pasang app** di header untuk
+memasang gateway sebagai PWA (ikon di desktop/layar utama), tanpa mengetik
+alamat IP lagi. PWA **hanya bisa dipasang lewat HTTPS atau localhost** — kalau
+gateway dibuka lewat `http://<IP-NAS>`, tombol tetap ada tetapi dialog akan
+menjelaskan bahwa IT perlu mengaktifkan HTTPS lebih dulu.
+
 ---
 
 ## 9. Backup dan upgrade
@@ -421,6 +427,7 @@ Alurnya sama, beda path dan tool:
 - [ ] `DOCGW_AV_REQUIRED=1` dan `/api/health` menunjukkan `engine: clamd`.
 - [ ] `DOC-CONTROL` read-only untuk pegawai; `WORK-AREA` per-user.
 - [ ] Port 8080 hanya dari LAN; akses user lewat HTTPS reverse proxy.
+- [ ] Pegawai sudah mencoba **Pasang app** lewat alamat HTTPS (PWA terpasang).
 - [ ] Firewall NAS aktif, SSH dimatikan setelah instalasi.
 - [ ] Backup harian berjalan dan pernah diuji restore.
 - [ ] Audit log diperiksa berkala (`/administrator`).

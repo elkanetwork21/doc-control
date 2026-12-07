@@ -425,6 +425,14 @@ Setelah service worker baru mengambil alih, `pwa-install.js` memuat ulang tab
 sekali secara otomatis. Bila browser masih memegang versi sangat lama, lakukan
 hard refresh sekali (Ctrl+Shift+R).
 
+Tombol **Pasang app** di header selalu tampil di halaman peran. Kalau browser
+memberi prompt install resmi, klik tombol langsung memasang; kalau tidak (mis.
+prompt sudah ditolak), dialog menampilkan langkah install sesuai platform
+(Chrome/Edge desktop, Android, iOS) plus tombol **Salin alamat** untuk bookmark.
+PWA hanya bisa dipasang lewat **HTTPS** atau `localhost` — batasan browser, bukan
+aplikasi. Saat diakses lewat `http://<IP-NAS>`, dialog menjelaskan hal ini dan
+menyarankan mengaktifkan reverse proxy HTTPS (lihat `docs/INSTALL-NAS.md`).
+
 ## Struktur
 
 ```
