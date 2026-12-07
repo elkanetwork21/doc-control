@@ -36,6 +36,14 @@ PAGES = {
     "/administrator/": "administrator.html",
 }
 
+# Tipe yang aman ditampilkan inline di browser. SVG/HTML sengaja tidak masuk
+# daftar: keduanya bisa menjalankan script kalau dibuka sebagai dokumen.
+PREVIEW_TYPES = {
+    "application/pdf",
+    "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp",
+    "text/plain", "text/csv",
+}
+
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -421,6 +429,38 @@ class Api:
         return DownloadResponse(absolute.name, data, content_type,
                                 "inline" if inline else "attachment")
 
+    def _preview_response(self, absolute):
+        """Kirim file sebagai pratinjau inline; tolak format yang tidak aman."""
+        content_type = (mimetypes.guess_type(absolute.name)[0]
+                        or "application/octet-stream")
+        if content_type not in PREVIEW_TYPES:
+            raise ApiError(
+                415, "preview_unsupported",
+                "Format file ini tidak bisa dipratinjau di browser. "
+                "Buka dengan aplikasi aslinya (Word/Excel) atau unduh filenya.")
+        if content_type.startswith("text/"):
+            content_type += "; charset=utf-8"
+        try:
+            data = absolute.read_bytes()
+        except OSError:
+            raise ApiError(404, "not_found", "File tidak bisa dibaca.")
+        return DownloadResponse(absolute.name, data, content_type, "inline")
+
+    @route("GET", r"^/api/documents/(?P<doc_code>[A-Za-z0-9_-]+)/preview$")
+    def preview_document(self, actor, body, params, doc_code):
+        return self._preview_response(
+            self.gateway.preview_document(actor, doc_code))
+
+    @route("GET", r"^/api/doc-preview$")
+    def preview_doc_path(self, actor, body, params):
+        path = (params.get("path") or [""])[0]
+        return self._preview_response(self.gateway.doc_file(actor, path))
+
+    @route("GET", r"^/api/new-documents/(?P<request_id>\d+)/preview$")
+    def preview_new_document(self, actor, body, params, request_id):
+        return self._preview_response(
+            self.gateway.preview_new_document(actor, int(request_id)))
+
     @route("POST", r"^/api/doc-folders$")
     def create_doc_folder(self, actor, body, params):
         return self.gateway.create_doc_folder(actor, body.get("path"))
@@ -532,6 +572,7 @@ def make_handler(api):
             self.send_header("Content-Disposition",
                              f'{payload.disposition}; filename="{payload.filename}"')
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(payload.data)
 

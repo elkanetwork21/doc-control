@@ -6,6 +6,17 @@
     window.addEventListener('load', function () {
       navigator.serviceWorker.register('./sw.js').catch(function () {});
     });
+
+    // Saat service worker versi baru mengambil alih, muat ulang sekali supaya
+    // tab yang sudah terbuka tidak terus memakai aset lama. Tidak berlaku pada
+    // kunjungan pertama (belum ada controller).
+    var hadController = !!navigator.serviceWorker.controller;
+    var reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!hadController || reloading) return;
+      reloading = true;
+      window.location.reload();
+    });
   }
 
   let deferred = null;

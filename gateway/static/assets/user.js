@@ -111,14 +111,17 @@ function renderDocs() {
 
   const tbody = document.getElementById("docRows");
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="3"><div class="empty">Tidak ada dokumen yang cocok.</div></td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4"><div class="empty">Tidak ada dokumen yang cocok.</div></td></tr>';
     return;
   }
 
   tbody.innerHTML = rows.map((doc) => {
-    const action = doc.status === "AVAILABLE"
-      ? `<button class="btn sm" data-request="${esc(doc.doc_code)}">Minta edit</button>`
-      : '<span class="muted small">menunggu selesai</span>';
+    const action = `<div class="toolbar justify-end">` +
+      `<button class="btn sm" type="button" data-preview-doc="${esc(doc.doc_code)}">Pratinjau</button>` +
+      (doc.status === "AVAILABLE"
+        ? `<button class="btn primary sm" type="button" data-request="${esc(doc.doc_code)}">Minta edit</button>`
+        : '<span class="muted small">menunggu selesai</span>') +
+      "</div>";
     return "<tr>" +
       `<td><div class="cell-title mono">${esc(doc.doc_code)}</div>` +
       `<div class="cell-meta">${esc(doc.title)}</div></td>` +
@@ -332,7 +335,7 @@ function renderUploads() {
       "File yang Anda unggah akan tampil di sini beserta hasil tinjauan.</div>";
     return;
   }
-  box.innerHTML = '<div class="table-wrap"><table><thead><tr><th>File</th><th>Tipe</th><th>Status</th><th>Hasil</th></tr></thead><tbody>' +
+  box.innerHTML = '<div class="table-wrap"><table><thead><tr><th>File</th><th>Tipe</th><th>Status</th><th>Hasil</th><th class="right">Aksi</th></tr></thead><tbody>' +
     U.uploads.map((u) => {
       const type = u.doc_type ? esc(u.doc_type.code) : "—";
       const result = u.status === "APPROVED"
@@ -343,10 +346,15 @@ function renderUploads() {
         ? `<div class="cell-meta">Pemindaian ${esc(scan.engine || "ClamAV")}: bersih</div>`
         : (scan.status === "SKIPPED" || scan.status === "UNAVAILABLE"
           ? '<div class="cell-meta">Belum dipindai antivirus</div>' : "");
+      const action = u.status === "PENDING"
+        ? `<button class="btn sm" type="button" data-preview-upload="${u.id}">Pratinjau</button>`
+        : (u.doc_code
+          ? `<button class="btn sm" type="button" data-preview-doc="${esc(u.doc_code)}">Pratinjau</button>`
+          : '<span class="muted small">—</span>');
       return `<tr><td><div class="cell-title">${esc(u.title || u.original_filename)}</div>` +
         `<div class="cell-meta">${esc(u.original_filename)}</div></td>` +
         `<td>${type}</td><td>${badge(u.status)}</td>` +
-        `<td>${result}${scanInfo}</td></tr>`;
+        `<td>${result}${scanInfo}</td><td class="right">${action}</td></tr>`;
     }).join("") + '</tbody></table></div>';
 }
 
@@ -438,6 +446,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const fileInput = document.getElementById("uploadFile");
   const titleInput = document.getElementById("uploadTitle");
   const clearBtn = document.getElementById("uploadFileClear");
+  const previewBtn = document.getElementById("uploadPreview");
 
   if (fileInput) {
     fileInput.addEventListener("change", () => {
@@ -470,6 +479,12 @@ document.addEventListener("DOMContentLoaded", () => {
       drop.classList.remove("is-drag");
       const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
       if (file) setUploadFile(file);
+    });
+  }
+
+  if (previewBtn) {
+    previewBtn.addEventListener("click", () => {
+      if (Upload.file) openPreviewFromFile(Upload.file);
     });
   }
 
@@ -581,8 +596,36 @@ document.getElementById("docSearch").addEventListener("input", (event) => {
 });
 
 document.getElementById("docRows").addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-request]");
-  if (button) requestEdit(button.getAttribute("data-request"));
+  const requestBtn = event.target.closest("button[data-request]");
+  if (requestBtn) { requestEdit(requestBtn.getAttribute("data-request")); return; }
+  const previewBtn = event.target.closest("button[data-preview-doc]");
+  if (previewBtn) {
+    const code = previewBtn.getAttribute("data-preview-doc");
+    const doc = U.docs.find((item) => item.doc_code === code) || {};
+    openPreviewFromUrl(
+      "api/documents/" + encodeURIComponent(code) + "/preview",
+      doc.title || code);
+  }
+});
+
+document.getElementById("uploadList").addEventListener("click", (event) => {
+  const uploadBtn = event.target.closest("button[data-preview-upload]");
+  if (uploadBtn) {
+    const id = uploadBtn.getAttribute("data-preview-upload");
+    const item = U.uploads.find((u) => String(u.id) === id) || {};
+    openPreviewFromUrl(
+      "api/new-documents/" + encodeURIComponent(id) + "/preview",
+      item.original_filename || item.title || "Unggahan #" + id);
+    return;
+  }
+  const previewBtn = event.target.closest("button[data-preview-doc]");
+  if (previewBtn) {
+    const code = previewBtn.getAttribute("data-preview-doc");
+    const item = U.uploads.find((u) => u.doc_code === code) || {};
+    openPreviewFromUrl(
+      "api/documents/" + encodeURIComponent(code) + "/preview",
+      item.title || code);
+  }
 });
 
 document.getElementById("sessions").addEventListener("click", (event) => {

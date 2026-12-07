@@ -101,6 +101,8 @@ function renderQueue() {
         <p class="queue-reason">“${esc(req.reason)}”</p>
       </div>
       <div class="queue-actions">
+        <button class="btn sm" type="button" data-preview-doc="${esc(req.doc_code)}"
+                data-preview-label="${esc(req.title || req.doc_code)}">Pratinjau</button>
         <button class="btn primary sm" type="button" data-approve="${req.id}">Setujui</button>
         <button class="btn danger sm" type="button" data-reject="${req.id}">Tolak</button>
       </div>
@@ -221,6 +223,7 @@ function renderNewDocs() {
         <div class="cell-meta">${esc(scanLabel(r.scan))}</div>
         ${r.reason ? `<p class="queue-reason">“${esc(r.reason)}”</p>` : ""}
         <div class="row" style="margin-top:8px;gap:6px">
+          <button class="btn sm" type="button" data-preview-upload="${r.id}">Pratinjau</button>
           <button class="btn primary sm" type="button" data-approve-new="${r.id}">Setujui</button>
           <button class="btn danger sm" type="button" data-reject-new="${r.id}">Tolak</button>
         </div>
@@ -270,6 +273,7 @@ function renderTreeNode(node, path) {
       ? `<span class="ft-meta">${esc(node.doc_code)} · ${esc(node.status || "")} · ${fmtSize(node.size)}</span>`
       : `<span class="ft-meta">${fmtSize(node.size)}</span>`;
     const actions = `<span class="ft-actions">` +
+      `<button class="btn link" type="button" data-preview-path="${esc(node.path)}">Pratinjau</button>` +
       `<button class="btn link" type="button" data-open-file="${esc(node.path)}">Buka</button>` +
       `<button class="btn link" type="button" data-file-rename="${esc(node.path)}">Ganti nama</button>` +
       `<button class="btn link" type="button" data-file-move="${esc(node.path)}">Pindah</button>` +
@@ -596,6 +600,14 @@ function renderAudit() {
 
 /* ------------------------------------------------------------------ wiring */
 document.getElementById("queue").addEventListener("click", (event) => {
+  const previewBtn = event.target.closest("button[data-preview-doc]");
+  if (previewBtn) {
+    const code = previewBtn.getAttribute("data-preview-doc");
+    const label = previewBtn.getAttribute("data-preview-label") || code;
+    openPreviewFromUrl(
+      "api/documents/" + encodeURIComponent(code) + "/preview", label);
+    return;
+  }
   const approveBtn = event.target.closest("button[data-approve]");
   if (approveBtn) {
     approveRequest(Number(approveBtn.getAttribute("data-approve")));
@@ -635,6 +647,15 @@ initRolePage("DOC_CONTROL", load);
 
 
 document.getElementById("newDocQueue").addEventListener("click", async (event) => {
+  const previewBtn = event.target.closest("[data-preview-upload]");
+  if (previewBtn) {
+    const id = previewBtn.getAttribute("data-preview-upload");
+    const item = D.newDocs.find((r) => String(r.id) === id) || {};
+    openPreviewFromUrl(
+      "api/new-documents/" + encodeURIComponent(id) + "/preview",
+      item.original_filename || item.title || "Unggahan #" + id);
+    return;
+  }
   const approveBtn = event.target.closest("[data-approve-new]");
   const rejectBtn = event.target.closest("[data-reject-new]");
   if (approveBtn) {
@@ -686,6 +707,15 @@ document.getElementById("newDocQueue").addEventListener("click", async (event) =
 const docTreeEl = document.getElementById("docTree");
 if (docTreeEl) {
   docTreeEl.addEventListener("click", (event) => {
+    const previewFile = event.target.closest("[data-preview-path]");
+    if (previewFile) {
+      event.preventDefault();
+      const path = previewFile.getAttribute("data-preview-path");
+      openPreviewFromUrl(
+        "api/doc-preview?path=" + encodeURIComponent(path),
+        path.split("/").pop());
+      return;
+    }
     const openFile = event.target.closest("[data-open-file]");
     if (openFile) {
       event.preventDefault();

@@ -372,7 +372,10 @@ function renderDocs() {
       <td>${esc(doc.department || "—")}</td>
       <td>${badge(doc.status)}</td>
       <td class="mono cell-meta">${esc(shortHash(doc.hash))}</td>
-    </tr>`).join("") || '<tr><td colspan="4"><div class="empty">Belum ada dokumen.</div></td></tr>';
+      <td class="right"><button class="btn sm" type="button"
+        data-preview-doc="${esc(doc.doc_code)}"
+        data-preview-label="${esc(doc.title || doc.doc_code)}">Pratinjau</button></td>
+    </tr>`).join("") || '<tr><td colspan="5"><div class="empty">Belum ada dokumen.</div></td></tr>';
 }
 
 function renderRequests() {
@@ -561,6 +564,18 @@ if (deptRowsEl) {
     }
   });
 }
+const docRowsEl = document.getElementById("docRows");
+if (docRowsEl) {
+  docRowsEl.addEventListener("click", (event) => {
+    const previewBtn = event.target.closest("button[data-preview-doc]");
+    if (!previewBtn) return;
+    const code = previewBtn.getAttribute("data-preview-doc");
+    openPreviewFromUrl(
+      "api/documents/" + encodeURIComponent(code) + "/preview",
+      previewBtn.getAttribute("data-preview-label") || code);
+  });
+}
+
 const userRowsEl = document.getElementById("userRows");
 if (userRowsEl) {
   userRowsEl.addEventListener("click", async (event) => {

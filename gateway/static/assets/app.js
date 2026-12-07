@@ -271,6 +271,179 @@ function openDialog(opts) {
   if (first) setTimeout(() => first.focus(), 40);
 }
 
+/* ---------------------------------------------------------------- preview */
+// Pratinjau dokumen langsung di browser (modal). Format yang didukung sengaja
+// terbatas pada yang bisa dirender aman: PDF, gambar raster, dan teks.
+const PreviewState = { url: null };
+
+function setPreviewObjectUrl(url) {
+  if (PreviewState.url && PreviewState.url !== url) {
+    URL.revokeObjectURL(PreviewState.url);
+  }
+  PreviewState.url = url;
+}
+
+function fmtBytes(bytes) {
+  if (typeof bytes !== "number" || Number.isNaN(bytes)) return "—";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1).replace(".0", "") + " MB";
+}
+
+function previewDialog() {
+  let dlg = $("previewDlg");
+  if (dlg) return dlg;
+  dlg = document.createElement("dialog");
+  dlg.id = "previewDlg";
+  dlg.className = "preview-dialog";
+  dlg.innerHTML = `<div class="preview-head">
+      <div class="min-w-0">
+        <h3 id="previewTitle">Pratinjau</h3>
+        <p class="muted small" id="previewMeta"></p>
+      </div>
+      <span class="spacer"></span>
+      <div class="toolbar" id="previewActions"></div>
+      <button class="btn ghost sm" type="button" data-preview-close>Tutup</button>
+    </div>
+    <div class="preview-body" id="previewBody"></div>`;
+  dlg.addEventListener("click", (event) => {
+    if (event.target === dlg) { dlg.close(); return; }
+    if (event.target.closest("[data-preview-close]")) { dlg.close(); return; }
+    if (event.target.closest("[data-preview-tab]") && PreviewState.url) {
+      window.open(PreviewState.url, "_blank", "noopener");
+    }
+  });
+  dlg.addEventListener("close", () => {
+    if (PreviewState.url) URL.revokeObjectURL(PreviewState.url);
+    PreviewState.url = null;
+    $("previewActions").innerHTML = "";
+    $("previewBody").innerHTML = "";
+  });
+  document.body.appendChild(dlg);
+  return dlg;
+}
+
+function previewHeader(title, meta, objectUrl) {
+  $("previewTitle").textContent = title || "Pratinjau";
+  $("previewMeta").textContent = meta || "";
+  $("previewActions").innerHTML = objectUrl
+    ? '<button class="btn sm" type="button" data-preview-tab>Buka di tab baru</button>'
+    : "";
+}
+
+function previewFallback(title, message) {
+  return `<div class="preview-fallback">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path>
+        <path d="M14 3v5h5"></path>
+        <path d="M9 13h6M9 17h4"></path>
+      </svg>
+      <strong>${esc(title || "File")}</strong>
+      <p class="small muted">${esc(message || "Pratinjau tidak tersedia.")}</p>
+      <p class="small muted">PDF, gambar (PNG/JPG/GIF/WebP), dan teks (TXT/CSV)
+        bisa dipratinjau langsung di browser.</p>
+    </div>`;
+}
+
+async function previewBlobPayload(url) {
+  const headers = {};
+  if (App.token) headers.Authorization = "Bearer " + App.token;
+  if (App.actor) headers["X-Actor"] = App.actor;
+  const response = await fetch(String(url).replace(/^\/+/, ""), {
+    headers: headers,
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    let message = "HTTP " + response.status;
+    try {
+      const data = await response.json();
+      message = data.message || message;
+    } catch (err) { /* bukan JSON */ }
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
+  return {
+    blob: await response.blob(),
+    type: (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase(),
+  };
+}
+
+function previewTypeFromName(name) {
+  const ext = String(name || "").toLowerCase().match(/\.([a-z0-9]+)$/);
+  const map = {
+    pdf: "application/pdf", txt: "text/plain", csv: "text/csv",
+    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+    gif: "image/gif", webp: "image/webp", bmp: "image/bmp",
+  };
+  return ext ? (map[ext[1]] || "") : "";
+}
+
+async function paintPreview(opts) {
+  const body = $("previewBody");
+  const type = String(opts.type || "").toLowerCase();
+  if (type === "application/pdf") {
+    body.innerHTML = `<div class="preview-doc-text">
+        <iframe class="preview-frame" src="${opts.url}" title="Pratinjau PDF"></iframe>
+        <p class="preview-note">Jika PDF tidak tampil di sini (kebijakan browser),
+          klik <b>Buka di tab baru</b>.</p>
+      </div>`;
+    return;
+  }
+  if (type.startsWith("image/") && type !== "image/svg+xml") {
+    body.innerHTML = `<img class="preview-image" src="${opts.url}" alt="Pratinjau ${esc(opts.title || "gambar")}">`;
+    return;
+  }
+  if (type.startsWith("text/")) {
+    const source = opts.blob || opts.file;
+    const size = source ? source.size : 0;
+    const slice = source ? source.slice(0, 512 * 1024) : null;
+    const text = slice ? await slice.text() : "";
+    body.innerHTML = `<div class="preview-doc-text">
+        <pre class="preview-text">${esc(text)}</pre>` +
+      (size > 512 * 1024
+        ? '<p class="preview-note">Hanya 512 KB pertama yang ditampilkan.</p>'
+        : "") +
+      `</div>`;
+    return;
+  }
+  body.innerHTML = previewFallback(opts.title, "Format file ini tidak bisa dipratinjau di browser.");
+}
+
+async function openPreviewFromUrl(url, title) {
+  const dlg = previewDialog();
+  previewHeader(title, "Memuat…", "");
+  $("previewBody").innerHTML = '<div class="preview-loading">Memuat pratinjau…</div>';
+  PreviewState.url = null;
+  if (!dlg.open) dlg.showModal();
+  try {
+    const { blob, type } = await previewBlobPayload(url);
+    const objectUrl = URL.createObjectURL(blob);
+    setPreviewObjectUrl(objectUrl);
+    previewHeader(title, (type || "file") + " · " + fmtBytes(blob.size), objectUrl);
+    await paintPreview({ title: title, type: type, blob: blob, url: objectUrl });
+  } catch (err) {
+    previewHeader(title, "", "");
+    $("previewBody").innerHTML = previewFallback(
+      title, err.message || "Gagal memuat pratinjau.");
+  }
+}
+
+function openPreviewFromFile(file) {
+  if (!file) { toast("Pilih file dulu.", "err"); return; }
+  const dlg = previewDialog();
+  const type = (file.type || "").toLowerCase() || previewTypeFromName(file.name);
+  const objectUrl = URL.createObjectURL(file);
+  setPreviewObjectUrl(objectUrl);
+  previewHeader(file.name, (type || "file") + " · " + fmtBytes(file.size), objectUrl);
+  if (!dlg.open) dlg.showModal();
+  paintPreview({ title: file.name, type: type, file: file, url: objectUrl })
+    .catch((err) => {
+      $("previewBody").innerHTML = previewFallback(file.name, err.message);
+    });
+}
+
 /* --------------------------------------------------------------- identity */
 function updateIdentity() {
   const me = App.users.find((user) => user.username === App.actor) || {};

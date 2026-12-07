@@ -689,6 +689,49 @@ class Gateway:
         except StorageError:
             raise ApiError(404, "not_found", "File tidak ditemukan di DOC-CONTROL.")
 
+    def preview_document(self, actor_name, doc_code):
+        """File otoritatif untuk pratinjau, dengan isolasi departemen.
+
+        Pegawai hanya boleh mempratinjau dokumen departemennya sendiri;
+        Dokumen Control dan IT boleh semua dokumen terdaftar. File yang tidak
+        terdaftar di tabel documents tidak bisa dipratinjau lewat jalur ini.
+        """
+        actor = self._actor(actor_name)
+        row = self.db.conn().execute(
+            "SELECT * FROM documents WHERE doc_code = ?", (doc_code,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Dokumen tidak ditemukan.")
+        if actor["role"] == "USER":
+            own = self._department_of(actor)
+            if not own or own != (row["department"] or "").strip().upper():
+                raise ApiError(403, "forbidden",
+                               "Dokumen ini bukan milik departemen Anda.")
+        try:
+            return self.storage.source_path(row["nas_path"])
+        except StorageError:
+            raise ApiError(404, "not_found",
+                           "File dokumen tidak ditemukan di DOC-CONTROL.")
+
+    def preview_new_document(self, actor_name, request_id):
+        """Pratinjau file unggahan yang masih menunggu tinjauan."""
+        actor = self._actor(actor_name)
+        row = self.db.conn().execute(
+            "SELECT * FROM new_document_requests WHERE id = ?",
+            (request_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found",
+                           "Permintaan dokumen baru tidak ditemukan.")
+        if actor["role"] == "USER" and row["requester"] != actor["username"]:
+            raise ApiError(403, "forbidden", "Ini bukan unggahan Anda.")
+        try:
+            path = self.storage.staging_file(row["stored_path"])
+        except StorageError:
+            raise ApiError(400, "invalid_path", "Path file unggahan tidak valid.")
+        if not path.is_file():
+            raise ApiError(404, "not_found",
+                           "File unggahan sudah tidak tersedia (sudah diproses).")
+        return path
+
     def create_doc_folder(self, actor_name, path):
         actor = self._doc_actor(actor_name)
         relative = self._clean_doc_path(path)

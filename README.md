@@ -37,11 +37,16 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
 - Penjelajah dokumen untuk Dokumen Control: buka file (PDF/gambar tampil di
   tab, Office diunduh), buat folder, ganti nama folder/file, dan pindah file
   antar folder. Path dokumen di database ikut diperbarui.
+- **Pratinjau dokumen di browser** tanpa unduh: PDF, gambar (PNG/JPG/GIF/WebP),
+  dan teks (TXT/CSV) terbuka di modal di halaman pegawai (daftar dokumen +
+  unggahan), Dokumen Control (antrean, dokumen baru, penjelajah), dan IT.
+  Format Office (DOCX/XLSX/PPTX) menampilkan fallback “gunakan Buka/unduh”
+  karena browser tidak bisa merendernya secara native.
 - **Pemindaian antivirus (ClamAV)** sebelum dokumen baru masuk antrean: file
   terinfeksi langsung dibuang dari staging, ditolak `422 virus_detected`, dan
   dicatat di audit. Hasil pindai (bersih/skipped/tidak tersedia) tampil di UI.
   Bisa lewat daemon `clamd` (cepat) atau binary `clamscan`.
-- Skrip demo + 36 test (end-to-end + unit pemindai virus).
+- Skrip demo + 37 test (end-to-end + unit pemindai virus).
 
 ## Coba cepat
 
@@ -167,6 +172,9 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | POST | `/api/departments` | ADMIN | `{code, name}` |
 | POST | `/api/departments/:id/update` | ADMIN | `{code?, name?, active?}` — ganti kode ikut cascade |
 | POST | `/api/documents/upload` | user | `{filename, content_base64, doc_type_id, title?, reason?}` — dipindai virus dulu; `422 virus_detected` / `503 antivirus_unavailable` |
+| GET | `/api/documents/:doc_code/preview` | user/DC/ADMIN | pratinjau inline; USER hanya dokumen departemennya; `415 preview_unsupported` untuk format non-preview |
+| GET | `/api/new-documents/:id/preview` | pemilik/DC/ADMIN | pratinjau file unggahan yang masih menunggu tinjauan |
+| GET | `/api/doc-preview?path=` | DC/ADMIN | pratinjau file di penjelajah (termasuk file belum terdaftar) |
 | GET | `/api/new-documents?scope=mine\|pending\|all` | user / DC | antrean dokumen baru + hasil pindai |
 | POST | `/api/new-documents/:id/approve` | DC/ADMIN | `{department, doc_code?}` — pindahkan file yang sudah lolos pindai |
 | POST | `/api/new-documents/:id/reject` | DC/ADMIN | `{note}` |
@@ -271,6 +279,26 @@ File dummy dibuat oleh `gateway/demo_docs.py` (docx/xlsx/pdf valid, tanpa
 dependensi tambahan) dan ditulis ulang oleh `seed.py` / `reset_demo_files()`.
 Kalau Samba mati (sandbox tanpa systemd), jalankan `smbd -D`; konfigurasinya
 `/etc/samba/smb.conf`.
+
+## Pratinjau dokumen di browser
+
+Tombol **Pratinjau** membuka modal yang merender file langsung di browser tanpa
+mengunduh: PDF lewat penampil PDF bawaan, gambar raster, serta teks/CSV (512 KB
+pertama). Tombol **Buka di tab baru** tersedia dari modal.
+
+- Halaman pegawai: kolom **Pratinjau** di daftar dokumen, di daftar unggahan
+  (pending memakai file staging, approved memakai dokumen resmi), dan pratinjau
+  file yang baru dipilih sebelum diunggah (lokal, tanpa request ke server).
+- Dokumen Control: antrean permintaan edit, antrean dokumen baru, dan setiap
+  file di penjelajah (`Pratinjau` di samping `Buka`).
+- IT: kolom aksi di tabel **Dokumen otoritatif**.
+- Otorisasi tetap di server: pegawai hanya bisa mempratinjau dokumen
+  departemennya sendiri (`403`), pemilik unggahan/DC/IT untuk file staging, dan
+  penjelajah hanya untuk DC/IT. File di `/api/doc-file` dan pratinjau dikirim
+  dengan `X-Content-Type-Options: nosniff`.
+- Format yang tidak didukung (DOCX/XLSX/PPTX, HTML, SVG) sengaja tidak dirender:
+  server membalas `415 preview_unsupported` dan UI menampilkan fallback agar
+  tidak ada konten aktif yang jalan di origin aplikasi.
 
 ## Pemindaian antivirus (ClamAV)
 
@@ -387,6 +415,16 @@ npm run build:css    # tulis ulang gateway/static/assets/app.css (minified)
 `node_modules/` tidak ikut di-commit maupun disalin ke image Docker — hanya file
 CSS hasil build yang dipakai container.
 
+### Cache aset & service worker
+
+`gateway/static/sw.js` menyimpan shell dan aset untuk mode offline. Aset statis
+memakai strategi **network-first** (cache hanya cadangan saat offline), jadi
+perubahan UI langsung terlihat tanpa perlu menghapus cache browser. Jika daftar
+file di `SHELL` berubah (file shell baru), naikkan `CACHE_NAME` di `sw.js`.
+Setelah service worker baru mengambil alih, `pwa-install.js` memuat ulang tab
+sekali secara otomatis. Bila browser masih memegang versi sangat lama, lakukan
+hard refresh sekali (Ctrl+Shift+R).
+
 ## Struktur
 
 ```
@@ -463,9 +501,10 @@ sebagai UID yang punya ACL RW hanya di kedua share itu. Panduan lengkapnya:
 
 ## Catatan pengujian di mesin ini
 
-- `python3 -m unittest discover -s tests -v` → **36 test lulus** (termasuk
-  pemindaian upload: bersih, terinfeksi, pemindai tidak tersedia, dan
-  inisialisasi akun admin produksi tanpa data demo).
+- `python3 -m unittest discover -s tests -v` → **37 test lulus** (termasuk
+  pemindaian upload: bersih, terinfeksi, pemindai tidak tersedia, inisialisasi
+  akun admin produksi tanpa data demo, serta pratinjau: inline PDF, isolasi
+  departemen, file staging, traversal, dan format yang ditolak).
 - Pemindaian `clamd` sungguhan tidak diuji di sandbox ini (tidak ada ClamAV);
   yang diuji adalah parsing balasan clamd dan jalur `clamscan` lewat binary
   palsu, plus perilaku gagal-tertutup saat pemindai tidak ada.

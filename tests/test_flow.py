@@ -729,6 +729,62 @@ class GatewayCase(unittest.TestCase):
         created = self.upload_document()
         self.assertEqual(created["scan"]["status"], "UNAVAILABLE")
 
+    def test_29_pratinjau_dokumen(self):
+        # DC/IT: PDF tampil inline, isi persis file di DOC-CONTROL.
+        status, headers, body = self.raw(
+            "/api/documents/DC-HR-003/preview", "dewi")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get_content_type(), "application/pdf")
+        self.assertIn("inline", headers.get("Content-Disposition", ""))
+        self.assertEqual(
+            body, (self.storage.doc_root / "hr/form-pengajuan-cuti.pdf").read_bytes())
+
+        # Format Office tidak dipratinjau (415), bukan dikirim sebagai HTML.
+        unsupported = self.call(
+            "GET", "/api/documents/DC-FIN-002/preview", "dewi", expect=415)
+        self.assertEqual(unsupported["error"], "preview_unsupported")
+
+        # Pegawai: hanya dokumen departemennya sendiri.
+        self.call("GET", "/api/documents/DC-OPS-001/preview", "budi", expect=403)
+        self.call("GET", "/api/documents/DC-FIN-002/preview", "budi", expect=415)
+        self.call("GET", "/api/documents/DC-TIDAK-ADA/preview", "dewi", expect=404)
+
+        # Penjelajah DC/IT bisa pratinjau file yang belum terdaftar di DB.
+        status, headers, _ = self.raw(
+            "/api/doc-preview?path=" + urllib.parse.quote("sop/catatan-rapat-mingguan.txt"),
+            "dewi")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get_content_type(), "text/plain")
+        self.call("GET", "/api/doc-preview?path=sop/catatan-rapat-mingguan.txt",
+                  "budi", expect=403)
+        self.call("GET", "/api/doc-preview?path=../gateway.db", "dewi", expect=400)
+
+        # Pratinjau unggahan baru: pemilik dan DC boleh, pegawai lain tidak.
+        self.gw.scanner = AntivirusScanner(mode="off")
+        created = self.upload_document(content=b"catatan rapat baru")
+        status, headers, body = self.raw(
+            f"/api/new-documents/{created['id']}/preview", "budi")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get_content_type(), "text/plain")
+        self.assertEqual(body, b"catatan rapat baru")
+        self.call("GET", f"/api/new-documents/{created['id']}/preview",
+                  "sari", expect=403)
+        status, _, _ = self.raw(
+            f"/api/new-documents/{created['id']}/preview", "dewi")
+        self.assertEqual(status, 200)
+
+        # Setelah disetujui, file staging pindah; pratinjau unggahan 404,
+        # tetapi pratinjau dokumen resmi tetap jalan.
+        approved = self.call(
+            "POST", f"/api/new-documents/{created['id']}/approve", "dewi",
+            {"department": "FIN"})
+        self.call("GET", f"/api/new-documents/{created['id']}/preview",
+                  "budi", expect=404)
+        status, _, body = self.raw(
+            f"/api/documents/{approved['doc_code']}/preview", "budi")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"catatan rapat baru")
+
     def test_28_init_instalasi_produksi(self):
         tmp = Path(tempfile.mkdtemp(prefix="editgw-init-"))
         try:

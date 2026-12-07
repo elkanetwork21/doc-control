@@ -1,4 +1,7 @@
-const CACHE_NAME = 'editgw-v13';
+// Naikkan versi ini setiap kali file shell/aset berubah, supaya browser
+// membuang cache lama. Strategi aset sekarang network-first, jadi perubahan
+// tetap terlihat walau lupa menaikkan versi.
+const CACHE_NAME = 'editgw-v14';
 const SHELL = [
   './',
   './login.html',
@@ -6,11 +9,12 @@ const SHELL = [
   './user',
   './doc-control',
   './administrator',
-  './assets/app.css',
-  './assets/app.js',
-  './assets/user.js',
-  './assets/doc-control.js',
-  './assets/administrator.js',
+  './assets/app.css?v=14',
+  './assets/app.js?v=14',
+  './assets/pwa-install.js?v=14',
+  './assets/user.js?v=14',
+  './assets/doc-control.js?v=14',
+  './assets/administrator.js?v=14',
   './manifest.json',
   './icon-192.png',
   './icon-512.png'
@@ -62,15 +66,14 @@ self.addEventListener('fetch', (e) => {
     }).catch(() => caches.match(e.request).then((r) => r || offlinePage())));
     return;
   }
-  // static: cache first
-  e.respondWith(caches.match(e.request).then((cached) => {
-    if (cached) return cached;
-    return fetch(e.request).then((r) => {
-      if (r && r.status === 200) {
-        const c = r.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(e.request, c)).catch(() => {});
-      }
-      return r;
-    }).catch(() => cached);
-  }));
+  // Aset statis: network first, cache hanya cadangan saat offline. Cache-first
+  // membuat UI lama terus tampil setelah deploy (tombol/fitur baru tidak ada).
+  if (url.origin !== self.location.origin) return;
+  e.respondWith(fetch(e.request).then((r) => {
+    if (r && r.status === 200) {
+      const c = r.clone();
+      caches.open(CACHE_NAME).then((cache) => cache.put(e.request, c)).catch(() => {});
+    }
+    return r;
+  }).catch(() => caches.match(e.request)));
 });
