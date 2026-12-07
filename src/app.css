@@ -790,63 +790,168 @@
 
   /* ---------------------------------------------------------------- login */
   .login-page {
-    @apply grid min-h-screen place-items-center p-6;
-    background-image:
-      radial-gradient(900px 460px at 8% -12%, #dbeafe 0%, rgba(219, 234, 254, 0) 62%),
-      radial-gradient(760px 420px at 108% 112%, #ccfbf1 0%, rgba(204, 251, 241, 0) 60%);
-    background-color: #f8fafc;
+    @apply min-h-screen bg-slate-50 text-slate-900;
   }
 
   .login-shell {
-    @apply grid w-full max-w-[404px] gap-4;
+    @apply grid min-h-screen w-full grid-cols-1 lg:grid-cols-[1.05fr_0.95fr];
   }
 
-  .login-brand {
-    @apply flex items-center justify-center gap-3;
+  .login-aside {
+    @apply relative hidden overflow-hidden p-10 text-white lg:flex lg:flex-col xl:p-14;
+    background-image:
+      radial-gradient(720px 420px at 12% -8%, rgba(34, 211, 238, 0.2) 0%, rgba(34, 211, 238, 0) 62%),
+      radial-gradient(640px 520px at 108% 108%, rgba(37, 99, 235, 0.35) 0%, rgba(37, 99, 235, 0) 60%),
+      linear-gradient(155deg, #070d1a 0%, #0d1b3a 55%, #0b3b4d 100%);
   }
 
-  .login-brand .mark {
-    @apply grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-blue-600 to-cyan-500 text-[16px] font-bold text-white shadow-lg shadow-blue-600/25;
+  .login-aside::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+    background-size: 22px 22px;
+    -webkit-mask-image: linear-gradient(160deg, #000 0%, transparent 65%);
+    mask-image: linear-gradient(160deg, #000 0%, transparent 65%);
+    pointer-events: none;
   }
 
-  .login-brand .text {
-    @apply grid gap-0.5;
+  .login-aside > * {
+    @apply relative z-10;
   }
 
-  .login-brand .text b {
-    @apply text-[16px] font-semibold tracking-tight text-slate-900;
+  .login-aside-brand {
+    @apply flex items-center gap-3;
   }
 
-  .login-brand .text span {
-    @apply text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400;
+  .login-mark {
+    @apply grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-blue-500 to-cyan-400 text-[15px] font-bold text-white shadow-lg shadow-cyan-500/20;
+  }
+
+  .login-aside-brand b,
+  .login-mobile-brand b {
+    @apply block text-[15px] font-semibold tracking-tight;
+  }
+
+  .login-aside-brand b {
+    @apply text-white;
+  }
+
+  .login-aside-brand .login-brand-sub,
+  .login-mobile-brand .login-brand-sub {
+    @apply mt-0.5 block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400;
+  }
+
+  .login-aside-body {
+    @apply my-auto py-8 xl:py-12;
+  }
+
+  .login-eyebrow {
+    @apply text-[10.5px] font-semibold uppercase tracking-[0.22em] text-cyan-300;
+  }
+
+  .login-aside h1 {
+    @apply mt-4 text-balance text-[28px] font-semibold leading-[1.18] tracking-tight text-white xl:text-[32px];
+  }
+
+  .login-aside-lead {
+    @apply mt-4 max-w-[44ch] text-[13.5px] leading-relaxed text-slate-300;
+  }
+
+  .login-features {
+    @apply mt-10 grid max-w-[44ch] gap-3.5;
+  }
+
+  .login-features li {
+    @apply flex items-start gap-3 text-[12.5px] leading-relaxed text-slate-300;
+  }
+
+  .login-features svg {
+    @apply mt-px h-[18px] w-[18px] shrink-0 text-cyan-300;
+  }
+
+  .login-aside-foot {
+    @apply mt-auto pt-10 text-[11.5px] leading-relaxed text-slate-400;
+  }
+
+  .login-panel {
+    @apply flex min-h-screen items-center justify-center bg-slate-50 px-5 py-10 sm:px-8;
+  }
+
+  .login-panel-inner {
+    @apply w-full max-w-[420px];
+  }
+
+  .login-mobile-brand {
+    @apply mb-8 flex items-center gap-3 lg:hidden;
+  }
+
+  .login-mobile-brand b {
+    @apply text-slate-900;
   }
 
   .login-card {
-    @apply grid gap-3.5 rounded-2xl border border-slate-200/80 bg-white/90 p-6 shadow-xl shadow-slate-900/5 backdrop-blur;
+    @apply grid gap-5 rounded-2xl border border-slate-200/80 bg-white p-7 shadow-xl shadow-slate-900/5;
   }
 
-  .login-card h1 {
-    @apply text-[19px] font-semibold tracking-tight;
+  .login-card-head h2 {
+    @apply mt-3 text-[22px] font-semibold tracking-tight text-slate-900;
   }
 
-  .login-card .lead {
-    @apply mt-1 text-[12.5px] leading-relaxed text-slate-500;
+  .login-card-head p {
+    @apply mt-1.5 text-[12.5px] leading-relaxed text-slate-500;
   }
 
-  .login-card .field {
+  .login-chip {
+    @apply inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-blue-700 ring-1 ring-inset ring-blue-100;
+  }
+
+  .login-form {
+    @apply grid gap-3.5;
+  }
+
+  .login-form .field {
     @apply mb-0;
   }
 
-  .login-card .submit {
-    @apply w-full;
+  .login-form .field > span:first-child {
+    @apply text-[11.5px] font-semibold text-slate-600;
   }
 
-  .login-foot {
-    @apply text-center text-[11.5px] text-slate-500;
+  .login-submit {
+    @apply mt-1 w-full justify-center py-2.5 text-[13px];
   }
 
-  .login-foot code {
-    @apply rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700;
+  .login-submit svg {
+    @apply h-4 w-4;
+  }
+
+  .password-wrap {
+    @apply relative block;
+  }
+
+  .password-wrap input {
+    @apply pr-11;
+  }
+
+  .password-toggle {
+    @apply absolute inset-y-0 right-1.5 my-auto grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40;
+  }
+
+  .password-toggle svg {
+    @apply h-[18px] w-[18px];
+  }
+
+  .login-help {
+    @apply border-t border-slate-100 pt-4 text-[12px] leading-relaxed text-slate-500;
+  }
+
+  .login-help b {
+    @apply font-semibold text-slate-700;
+  }
+
+  .login-legal {
+    @apply mt-6 text-center text-[11px] text-slate-400;
   }
 }
 

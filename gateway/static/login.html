@@ -12,59 +12,170 @@
     document.write('<base href="' + base + '">');
   })();
 </script>
-<link rel="stylesheet" href="assets/app.css?v=14">
+<link rel="stylesheet" href="assets/app.css?v=15">
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#2563eb">
+<meta name="theme-color" content="#0d1b3a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="EditGW">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 </head>
 <body class="login-page">
-  <div class="login-shell">
-    <div class="login-brand">
-      <span class="mark">EG</span>
-      <div class="text">
-        <b>EditGateway</b>
-        <span>Dokumen Control</span>
+  <main class="login-shell">
+    <!-- Panel branding (desktop) -->
+    <section class="login-aside" aria-label="Tentang EditGateway">
+      <div class="login-aside-brand">
+        <span class="login-mark">EG</span>
+        <div>
+          <b>EditGateway</b>
+          <span class="login-brand-sub">Document Control</span>
+        </div>
       </div>
-    </div>
 
-    <div class="login-card">
-      <div>
-        <h1>Masuk ke ruang kerja</h1>
-        <p class="lead">Gunakan akun gateway Anda untuk melanjutkan ke dashboard sesuai peran.</p>
+      <div class="login-aside-body">
+      <div class="login-aside-copy">
+        <p class="login-eyebrow">Kendali dokumen perusahaan</p>
+        <h1>Revisi dokumen tetap terkendali, tanpa membuka NAS.</h1>
+        <p class="login-aside-lead">
+          Satu alur untuk permintaan edit, persetujuan, sesi kerja, dan audit.
+          Dokumen asli tetap read-only di DOC-CONTROL.
+        </p>
       </div>
-      <p class="small muted hide" id="sessionCheck">Memeriksa sesi yang masih aktif…</p>
-      <form id="loginForm" class="grid gap-3 hide">
-        <label class="field" for="username">
-          <span>Username</span>
-          <input id="username" autocomplete="username" required placeholder="mis. it">
-        </label>
-        <label class="field" for="password">
-          <span>Password</span>
-          <input id="password" type="password" autocomplete="current-password" required placeholder="••••••••">
-        </label>
-        <p class="dialog-error" id="loginError" hidden></p>
-        <button class="btn primary submit" type="submit">Masuk</button>
-      </form>
-      <p class="login-foot">
-        Demo: password default semua akun adalah <code>password123</code>.
+
+      <ul class="login-features">
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="15" r="4"></circle>
+            <path d="m10.85 12.15 7.4-7.4a1.4 1.4 0 0 1 2 2l-7.4 7.4"></path>
+            <path d="m15.5 8.5 2 2"></path>
+          </svg>
+          <span>Token sekali pakai untuk setiap sesi edit.</span>
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"></path>
+            <path d="m9 12 2 2 4-4"></path>
+          </svg>
+          <span>Dokumen terisolasi per departemen dan per peran.</span>
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7"></path>
+            <path d="M3 4v5h5"></path>
+            <path d="M12 8v4l3 2"></path>
+          </svg>
+          <span>Audit trail mencatat setiap login dan perubahan.</span>
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"></path>
+            <circle cx="12" cy="12" r="2.5"></circle>
+          </svg>
+          <span>Pratinjau PDF dan gambar langsung di browser.</span>
+        </li>
+      </ul>
+      </div>
+
+      <p class="login-aside-foot">
+        Akses hanya untuk personel berwenang. Aktivitas login tercatat di audit trail.
       </p>
-    </div>
+    </section>
 
-    <p class="login-foot">NAS tetap read-only. Setiap edit lewat token sekali pakai.</p>
-  </div>
+    <!-- Panel form -->
+    <section class="login-panel">
+      <div class="login-panel-inner">
+        <div class="login-mobile-brand">
+          <span class="login-mark">EG</span>
+          <div>
+            <b>EditGateway</b>
+            <span class="login-brand-sub">Document Control</span>
+          </div>
+        </div>
 
-  <script src="assets/app.js?v=14"></script>
-  <script src="assets/pwa-install.js?v=14"></script>
+        <div class="login-card">
+          <div class="login-card-head">
+            <span class="login-chip">Portal internal</span>
+            <h2>Masuk ke akun Anda</h2>
+            <p>Gunakan kredensial gateway yang diberikan tim IT.</p>
+          </div>
+
+          <p class="small muted hide" id="sessionCheck">Memeriksa sesi yang masih aktif…</p>
+
+          <form id="loginForm" class="login-form hide">
+            <label class="field" for="username">
+              <span>Username</span>
+              <input id="username" autocomplete="username" required
+                     placeholder="nama.pengguna" spellcheck="false">
+            </label>
+            <label class="field" for="password">
+              <span>Password</span>
+              <span class="password-wrap">
+                <input id="password" type="password" autocomplete="current-password"
+                       required placeholder="Masukkan password">
+                <button class="password-toggle" type="button" id="togglePassword"
+                        aria-label="Tampilkan password" aria-controls="password">
+                  <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                       stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"></path>
+                    <circle cx="12" cy="12" r="2.5"></circle>
+                  </svg>
+                  <svg class="eye-off hide" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                       stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m3 3 18 18"></path>
+                    <path d="M10.6 6.2A10.9 10.9 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-2.6 3.3"></path>
+                    <path d="M6.1 6.1C3.5 7.9 2 12 2 12s3.5 6 10 6a10.8 10.8 0 0 0 4.2-.8"></path>
+                    <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"></path>
+                  </svg>
+                </button>
+              </span>
+            </label>
+
+            <p class="dialog-error" id="loginError" hidden></p>
+
+            <button class="btn primary login-submit" type="submit">
+              Masuk
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12h14"></path>
+                <path d="m13 6 6 6-6 6"></path>
+              </svg>
+            </button>
+          </form>
+
+          <p class="login-help">
+            Belum punya akses atau lupa password?
+            <b>Hubungi IT / Dokumen Control.</b>
+          </p>
+        </div>
+
+        <p class="login-legal">
+          EditGateway · Akses dan aktivitas dicatat di audit trail.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <script src="assets/app.js?v=15"></script>
+  <script src="assets/pwa-install.js?v=15"></script>
   <script>
-  function showForm() {
-    document.getElementById("sessionCheck").classList.add("hide");
-    document.getElementById("loginForm").classList.remove("hide");
-  }
-
   (async function () {
+    const toggle = document.getElementById("togglePassword");
+    const password = document.getElementById("password");
+    if (toggle && password) {
+      toggle.addEventListener("click", function () {
+        const show = password.type === "password";
+        password.type = show ? "text" : "password";
+        toggle.setAttribute("aria-label", show ? "Sembunyikan password" : "Tampilkan password");
+        toggle.querySelector(".eye-open").classList.toggle("hide", show);
+        toggle.querySelector(".eye-off").classList.toggle("hide", !show);
+        password.focus();
+      });
+    }
+
     document.getElementById("sessionCheck").classList.remove("hide");
     try {
       const res = await api("api/me");
@@ -75,7 +186,9 @@
         return;
       }
     } catch (e) { /* belum login atau sesi habis */ }
-    showForm();
+    document.getElementById("sessionCheck").classList.add("hide");
+    document.getElementById("loginForm").classList.remove("hide");
+    document.getElementById("username").focus();
 
     document.getElementById("loginForm").addEventListener("submit", async (ev) => {
       ev.preventDefault();
