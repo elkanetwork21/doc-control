@@ -12,7 +12,7 @@
     document.write('<base href="' + base + '">');
   })();
 </script>
-<link rel="stylesheet" href="assets/app.css?v=15">
+<link rel="stylesheet" href="assets/app.css?v=16">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#2563eb">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -25,8 +25,8 @@
     Mengalihkan ke halaman sesuai sesi…
   </p>
 
-  <script src="assets/app.js?v=15"></script>
-  <script src="assets/pwa-install.js?v=15"></script>
+  <script src="assets/app.js?v=16"></script>
+  <script src="assets/pwa-install.js?v=16"></script>
   <script>
   // Halaman ini adalah start_url PWA, jadi harus menghormati sesi yang masih aktif:
   // pengguna yang sudah login langsung diarahkan ke halamannya, bukan ke form login.
@@ -34,6 +34,13 @@
     function pageFor(role) {
       return role === "ADMIN" ? "administrator" : role === "DOC_CONTROL" ? "doc-control" : "user";
     }
+    try {
+      const setup = await api("api/setup/status");
+      if (!setup.initialized) {
+        location.replace("setup" + location.search);
+        return;
+      }
+    } catch (e) { /* lanjut ke pemeriksaan sesi */ }
     try {
       const res = await api("api/me");
       const role = res.user && res.user.role;

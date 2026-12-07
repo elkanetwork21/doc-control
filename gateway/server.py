@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import seed as setup_seed
 from .errors import ApiError
 
 ROUTES = []
@@ -28,6 +29,8 @@ PAGES = {
     "/index.html": "index.html",
     "/login": "login.html",
     "/login/": "login.html",
+    "/setup": "setup.html",
+    "/setup/": "setup.html",
     "/user": "user.html",
     "/user/": "user.html",
     "/doc-control": "doc-control.html",
@@ -224,6 +227,17 @@ class Api:
     @route("GET", r"^/api/health$")
     def health(self, actor, body, params):
         return {"ok": True, "antivirus": self.gateway.scanner.describe()}
+
+    @route("GET", r"^/api/setup/status$")
+    def setup_status(self, actor, body, params):
+        return setup_seed.setup_status(self.gateway)
+
+    @route("POST", r"^/api/setup$")
+    def setup(self, actor, body, params):
+        return setup_seed.complete_setup(
+            self.gateway, body.get("username"), body.get("display_name"),
+            body.get("password"), body.get("work_smb_base"),
+            body.get("doc_smb_base"))
 
     def work_base(self):
         """Path dari UI IT menang atas --smb-base saat server dijalankan."""

@@ -120,8 +120,8 @@ service. Matikan lagi setelah selesai.
 ## 4. Konfigurasi compose untuk NAS
 
 Ganti isi `docker-compose.yml` dengan versi produksi berikut. Perubahan dari
-versi POC: mount ke share asli, `user:` sesuai `svc-editgw`, `--init` sekali
-untuk membuat akun admin, dan ClamAV sidecar.
+versi POC: mount ke share asli, `user:` sesuai `svc-editgw`, wizard penyiapan
+awal untuk membuat akun admin, dan ClamAV sidecar.
 
 ```yaml
 services:
@@ -144,14 +144,12 @@ services:
       DOCGW_AV_REQUIRED: "1"
       # Path SMB yang tampil di UI & dikirim ke helper Windows:
       WORK_AREA_SMB: '\\NAS\WORK-AREA'
-      # Dibaca saat --init (lihat .env):
-      DOCGW_ADMIN_PASSWORD: "${DOCGW_ADMIN_PASSWORD}"
     volumes:
       - /volume1/DOC-CONTROL:/data/shares/DOC-CONTROL
       - /volume1/WORK-AREA:/data/shares/WORK-AREA
       - /volume1/docker/edit-gateway/data:/data
     command: ["python3", "run.py", "--data-dir", "/data",
-              "--host", "0.0.0.0", "--port", "8080", "--init"]
+              "--host", "0.0.0.0", "--port", "8080"]
     healthcheck:
       test: ["CMD", "python3", "-c",
              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3)"]
@@ -180,24 +178,16 @@ volumes:
   clamav-db:
 ```
 
-Buat file `.env` di folder yang sama (jangan di-commit):
-
-```bash
-cat > /volume1/docker/edit-gateway/.env <<'EOF'
-DOCGW_ADMIN_PASSWORD=ganti-dengan-password-kuat
-EOF
-chmod 600 /volume1/docker/edit-gateway/.env
-```
-
 Catatan konfigurasi:
 
-- **`--init`** membuat satu akun `admin` (role ADMIN), departemen awal
-  (FIN/OPS/HR), dan tipe dokumen awal. **Tidak** menulis file demo ke
-  `DOC-CONTROL`. Proses ini hanya berjalan sekali (penanda `initialized_at`),
+- Start pertama membuka **wizard penyiapan awal** di `/setup`: akun
+  administrator, path jaringan, lalu ringkasan. Wizard membuat satu akun ADMIN
+  beserta departemen (FIN/OPS/HR) dan tipe dokumen awal tanpa menulis file demo
+  ke `DOC-CONTROL`. Setelah selesai wizard terkunci (penanda `initialized_at`),
   jadi user yang dihapus tidak muncul kembali saat restart.
-- Setelah start pertama berhasil, **hapus `--init`** dari `command` dan
-  `DOCGW_ADMIN_PASSWORD` dari `.env`, lalu jalankan ulang compose. Ini mencegah
-  container mencoba inisialisasi lagi bila `.env` hilang/berubah.
+- Untuk instalasi otomatis/headless, `--init` + env `DOCGW_ADMIN_PASSWORD`
+  masih tersedia: tambahkan `--init` ke `command` dan password ke `.env`,
+  lalu hapus keduanya setelah start pertama berhasil.
 - `user: "1026:100"` harus cocok dengan `id svc-editgw`; kalau tidak, container
   tidak bisa menulis ke share (`Permission denied`).
 - `WORK_AREA_SMB` hanya untuk tampilan/helper Windows; tidak mengubah ACL.
@@ -244,31 +234,25 @@ Kalau `engine` bukan `clamd`, jangan lanjut: lihat bagian Troubleshooting.
 
 ---
 
-## 6. Login pertama dan konfigurasi dasar
+## 6. Penyiapan awal lewat wizard
 
-1. Buka `http://<IP-NAS>:8080` → halaman login.
-2. Login `admin` dengan password dari `.env`.
-3. Buka `/administrator` (halaman IT):
-   - **Pengguna**: ganti password `admin`, lalu buat user pegawai (role USER +
-     departemen) dan user Dokumen Control.
-   - **Departemen / Tipe dokumen**: sesuaikan bila perlu.
-   - **Path share**: isi Root dokumen `\\NAS\DOC-CONTROL` dan Workspace
-     `\\NAS\WORK-AREA`, klik **Simpan path**.
-4. Buka `/doc-control` sebagai user Dokumen Control: pastikan antrean kosong
+1. Buka `http://<IP-NAS>:8080` → otomatis diarahkan ke `/setup`.
+2. **Akun administrator**: username (default `admin`), nama, dan password kuat.
+3. **Path jaringan**: isi Root dokumen `\\NAS\DOC-CONTROL` dan Workspace
+   `\\NAS\WORK-AREA` (boleh dikosongkan dan diatur nanti).
+4. **Ringkasan** → **Selesaikan penyiapan**. Akun langsung masuk ke halaman
+   Administrator.
+5. Di `/administrator`, buat user pegawai (role USER + departemen) dan user
+   Dokumen Control. Sesuaikan departemen/tipe dokumen bila perlu; path share
+   masih bisa diubah di kartu **Path dokumen & workspace**.
+6. Buka `/doc-control` sebagai user Dokumen Control: pastikan antrean kosong
    dan penjelajah dokumen menampilkan isi `DOC-CONTROL`.
-5. Buka `/user` sebagai pegawai: unggah satu dokumen uji (lihat langkah 7),
-   setujui di `/doc-control`, lalu coba alur minta edit → token → redeem →
-   buka file → submit.
-6. Pasang helper `editgw://` di PC Windows (unduh installer dari
+7. Buka `/user` sebagai pegawai: unggah satu dokumen uji, setujui di
+   `/doc-control`, lalu coba alur minta edit → token → redeem → buka file →
+   submit.
+8. Pasang helper `editgw://` di PC Windows (unduh installer dari
    `/administrator`). Detailnya ada di README bagian **Buka langsung sekali
    klik**.
-
-Setelah semuanya jalan, hapus `--init` dan `DOCGW_ADMIN_PASSWORD` (langkah 4),
-lalu:
-
-```bash
-sudo docker compose up -d
-```
 
 ---
 
@@ -335,7 +319,7 @@ Yang harus dicadangkan:
 | `/volume1/docker/edit-gateway/data/gateway.db` | user, dokumen, token, audit |
 | `/volume1/docker/edit-gateway/data/internal/` | snapshot versi, konflik, arsip, staging |
 | `/volume1/DOC-CONTROL` | dokumen otoritatif (sudah jadi data utama perusahaan) |
-| `/volume1/docker/edit-gateway/docker-compose.yml` + `.env` | konfigurasi |
+| `/volume1/docker/edit-gateway/docker-compose.yml` | konfigurasi |
 
 Cara aman:
 
@@ -382,7 +366,7 @@ sudo docker compose up -d --build
 | `database is locked` | Ada dua container/instance memakai folder `data` yang sama. Hentikan salah satu. |
 | Port 8080 dipakai aplikasi lain | Ganti `ports` (mis. `"8090:8080"`) dan sesuaikan reverse proxy. |
 | Halaman terbuka tapi API error 401 | Sesi login kedaluwarsa; login ulang. Untuk uji API manual pakai header `Authorization: Bearer <token>` (bukan `X-Actor`). |
-| File demo/uang hilang setelah `--seed` | `--seed` menulis file demo ke `DOC-CONTROL`. Jangan pakai `--seed` di produksi; gunakan `--init`. |
+| File demo/uang hilang setelah `--seed` | `--seed` menulis file demo ke `DOC-CONTROL`. Jangan pakai `--seed` di produksi; gunakan wizard penyiapan awal (atau `--init`). |
 | Jam audit tidak sesuai | Set `TZ: Asia/Jakarta` dan sinkronkan waktu NAS (Control Panel → Regional Options → NTP). |
 
 ### ClamAV tanpa internet
@@ -415,14 +399,14 @@ Alurnya sama, beda path dan tool:
      `/share/Container/edit-gateway/data:/data`
 5. Container Station → **Applications** → **Create** → tempel isi compose
    (atau `docker compose up -d --build` lewat SSH).
-6. Sisanya identik: health check, `--init`, login admin, ClamAV, backup,
-   reverse proxy QNAP (Control Panel → Applications → Reverse Proxy).
+6. Sisanya identik: health check, wizard penyiapan awal, login admin, ClamAV,
+   backup, reverse proxy QNAP (Control Panel → Applications → Reverse Proxy).
 
 ---
 
 ## 12. Checklist keamanan sebelum go-live
 
-- [ ] Password `admin` sudah diganti (jangan biarkan nilai dari `.env`).
+- [ ] Password administrator kuat dan tersimpan di password manager (bukan default).
 - [ ] Tidak ada user demo (`budi`, `sari`, `dewi`, `it`) di database produksi.
 - [ ] `DOCGW_AV_REQUIRED=1` dan `/api/health` menunjukkan `engine: clamd`.
 - [ ] `DOC-CONTROL` read-only untuk pegawai; `WORK-AREA` per-user.

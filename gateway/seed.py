@@ -1,9 +1,13 @@
 """Data demo + inisialisasi instalasi produksi."""
+import os
+import re
 from pathlib import Path
 
 from . import clock
 from .demo_docs import write_docx, write_pdf, write_text, write_xlsx
-from .service import _hash_password
+from .errors import ApiError
+from .service import (
+    MIN_PASSWORD_LEN, _check_password, _hash_password, normalize_smb_base)
 
 # Departemen bisa dikelola IT dari UI; kode ini juga dipakai sebagai folder
 # default saat dokumen baru disetujui.
@@ -32,6 +36,127 @@ DOCUMENT_TYPES = [
 ]
 
 INIT_ADMIN_USERNAME = "admin"
+SETUP_USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,31}$")
+
+
+def is_initialized(gateway):
+    """Instalasi dianggap siap bila wizard/--init pernah selesai.
+
+    Database demo lama (mis. hasil --seed) sudah punya akun ADMIN walau belum
+    punya penanda initialized_at; instalasi seperti itu tidak boleh dipaksa
+    melewati wizard lagi.
+    """
+    conn = gateway.db.conn()
+    if conn.execute(
+            "SELECT 1 FROM settings WHERE key = 'initialized_at'").fetchone():
+        return True
+    return conn.execute(
+        "SELECT 1 FROM users WHERE role = 'ADMIN' AND active = 1").fetchone() is not None
+
+
+def setup_status(gateway):
+    """Status publik untuk halaman wizard (tanpa data sensitif)."""
+    checks = []
+    try:
+        gateway.db.conn().execute("SELECT 1").fetchone()
+        checks.append({"key": "database", "label": "Database",
+                       "status": "ok", "detail": "SQLite siap"})
+    except Exception:
+        checks.append({"key": "database", "label": "Database",
+                       "status": "error", "detail": "Tidak bisa diakses"})
+
+    for key, label, root in (
+            ("doc_root", "Folder DOC-CONTROL", gateway.storage.doc_root),
+            ("work_root", "Folder WORK-AREA", gateway.storage.work_root)):
+        path = Path(root)
+        writable = path.is_dir() and os.access(path, os.W_OK)
+        checks.append({
+            "key": key, "label": label,
+            "status": "ok" if writable else "error",
+            "detail": "Siap ditulis" if writable else "Tidak bisa ditulis",
+        })
+
+    antivirus = gateway.scanner.describe() or {}
+    mode = antivirus.get("mode") or "off"
+    if mode in ("off", "unavailable"):
+        checks.append({"key": "antivirus", "label": "Antivirus",
+                       "status": "warn",
+                       "detail": "Belum aktif — unggahan tidak dipindai"})
+    else:
+        checks.append({"key": "antivirus", "label": "Antivirus",
+                       "status": "ok",
+                       "detail": "ClamAV (%s)" % mode})
+
+    return {
+        "initialized": is_initialized(gateway),
+        "suggested_username": INIT_ADMIN_USERNAME,
+        "min_password_length": MIN_PASSWORD_LEN,
+        "checks": checks,
+    }
+
+
+def complete_setup(gateway, username, display_name, password,
+                   work_smb_base="", doc_smb_base=""):
+    """Buat akun ADMIN pertama + setelan awal dari wizard, sekali saja."""
+    if is_initialized(gateway):
+        raise ApiError(403, "setup_locked",
+                       "Penyiapan awal sudah selesai. Silakan masuk.")
+
+    username = (username or "").strip().lower()
+    display_name = (display_name or "").strip()
+    if not SETUP_USERNAME_RE.match(username):
+        raise ApiError(
+            400, "invalid_username",
+            "Username 3-32 karakter: huruf kecil, angka, titik, garis bawah, atau strip.")
+    if not display_name:
+        raise ApiError(400, "invalid_input", "Nama administrator wajib diisi.")
+    if len(display_name) > 80:
+        raise ApiError(400, "invalid_input", "Nama maksimal 80 karakter.")
+    _check_password(password)
+    work = normalize_smb_base(work_smb_base)
+    doc = normalize_smb_base(doc_smb_base)
+
+    now_iso = clock.iso(gateway.now())
+    with gateway.db.write() as conn:
+        # Cek ulang di dalam transaksi: dua wizard tidak boleh sama-sama menang.
+        if conn.execute(
+                "SELECT 1 FROM settings WHERE key = 'initialized_at'").fetchone() \
+                or conn.execute(
+                    "SELECT 1 FROM users WHERE role = 'ADMIN' AND active = 1"
+                ).fetchone():
+            raise ApiError(409, "setup_locked",
+                           "Penyiapan awal sudah selesai. Silakan masuk.")
+
+        if conn.execute("SELECT 1 FROM users WHERE username = ?",
+                        (username,)).fetchone():
+            raise ApiError(409, "duplicate_user",
+                           "Username sudah dipakai. Pilih username lain.")
+        conn.execute(
+            "INSERT INTO users (username, display_name, email, role,"
+            " department, active, password_hash, created_at)"
+            " VALUES (?, ?, '', 'ADMIN', '', 1, ?, ?)",
+            (username, display_name, _hash_password(password), now_iso))
+        for code, name in DEPARTMENTS:
+            conn.execute(
+                "INSERT OR IGNORE INTO departments (code, name, active, created_at)"
+                " VALUES (?, ?, 1, ?)", (code, name, now_iso))
+        if conn.execute("SELECT COUNT(*) FROM document_types").fetchone()[0] == 0:
+            for code, name, desc in DOCUMENT_TYPES:
+                conn.execute(
+                    "INSERT INTO document_types (code, name, description, active,"
+                    " created_at) VALUES (?, ?, ?, 1, ?)",
+                    (code, name, desc, now_iso))
+        for key, value in (("work_smb_base", work), ("doc_smb_base", doc)):
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at)"
+                " VALUES (?, ?, ?)", (key, value, now_iso))
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value, updated_at)"
+            " VALUES ('initialized_at', ?, ?)", (now_iso, now_iso))
+        gateway._audit(conn, username, "setup.completed", "settings", "first_run",
+                       {"work_smb_base": work, "doc_smb_base": doc})
+
+    return gateway.login(username, password)
 
 
 def initialize(gateway):

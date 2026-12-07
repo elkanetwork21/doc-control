@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Penyiapan awal — EditGateway</title>
+<script>
+  (function () {
+    var m = location.pathname.match(/\/(?:index\.html|user(?:\.html)?|doc-control(?:\.html)?|administrator(?:\.html)?|login(?:\.html)?|setup(?:\.html)?)?\/?$/);
+    var base = m ? location.pathname.slice(0, m.index) : location.pathname;
+    if (base.charAt(base.length - 1) !== "/") base += "/";
+    document.write('<base href="' + base + '">');
+  })();
+</script>
+<link rel="stylesheet" href="assets/app.css?v=16">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#2563eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="EditGW">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+</head>
+<body class="setup-page">
+  <header class="setup-top">
+    <div class="setup-top-inner">
+      <span class="login-mark">EG</span>
+      <div class="setup-brand">
+        <b>EditGateway</b>
+        <span>Document Control</span>
+      </div>
+      <span class="setup-chip">Penyiapan awal</span>
+      <span class="setup-secure" id="secureTag"><span class="dot"></span> memeriksa koneksi…</span>
+    </div>
+  </header>
+
+  <main class="setup-shell">
+    <aside class="setup-side">
+      <section class="setup-side-card">
+        <p class="setup-eyebrow">Langkah instalasi</p>
+        <ol class="setup-steps" id="setupSteps">
+          <li class="setup-step is-active" data-step="1">
+            <span class="setup-step-no">1</span>
+            <div><b>Akun administrator</b><span>Kredensial pertama</span></div>
+          </li>
+          <li class="setup-step" data-step="2">
+            <span class="setup-step-no">2</span>
+            <div><b>Path jaringan</b><span>DOC-CONTROL &amp; WORK-AREA</span></div>
+          </li>
+          <li class="setup-step" data-step="3">
+            <span class="setup-step-no">3</span>
+            <div><b>Ringkasan</b><span>Periksa &amp; selesaikan</span></div>
+          </li>
+        </ol>
+        <p class="setup-side-foot">Sekitar 2 menit · hanya berjalan sekali</p>
+      </section>
+
+      <section class="setup-side-card">
+        <p class="setup-eyebrow">Pemeriksaan sistem</p>
+        <ul class="setup-checks" id="setupChecks">
+          <li class="setup-check"><span class="dot"></span><div><b>Memeriksa…</b><em>menunggu status server</em></div></li>
+        </ul>
+      </section>
+
+      <p class="setup-foot">
+        Setelah selesai, pengguna, departemen, tipe dokumen, dan path bisa diubah
+        kapan saja dari halaman Administrator.
+      </p>
+    </aside>
+
+    <section class="setup-card">
+      <div id="setupLoading">
+        <p class="setup-eyebrow">Menyiapkan wizard</p>
+        <p class="mt-2 text-[13px] text-slate-500">Menghubungi gateway dan memeriksa kesiapan server…</p>
+      </div>
+
+      <div class="callout warn hide" id="setupLoadError">
+        <div>
+          <b>Gateway tidak bisa diperiksa.</b>
+          <p class="mt-1">Pastikan proses <code class="mono">run.py</code> masih jalan, lalu muat ulang halaman ini.</p>
+          <button class="btn ghost sm mt-2" type="button" onclick="location.reload()">Muat ulang</button>
+        </div>
+      </div>
+
+      <!-- Langkah 1 -->
+      <div class="setup-panel hide" id="step1" data-panel="1">
+        <div class="setup-card-head">
+          <p class="setup-eyebrow">Langkah 1 dari 3</p>
+          <h1>Buat akun administrator</h1>
+          <p>
+            Akun ini memiliki akses penuh ke gateway: mengelola pengguna, departemen,
+            tipe dokumen, path share, dan audit. Simpan kredensialnya di password manager.
+          </p>
+        </div>
+
+        <form class="setup-form" id="step1Form" novalidate>
+          <div class="setup-grid-2">
+            <label class="field" for="setupUsername">
+              <span>Username administrator</span>
+              <input id="setupUsername" value="admin" autocomplete="username"
+                     spellcheck="false" autocapitalize="none" required>
+            </label>
+            <label class="field" for="setupName">
+              <span>Nama lengkap</span>
+              <input id="setupName" autocomplete="name" placeholder="mis. Administrator IT" required>
+            </label>
+          </div>
+          <div class="setup-grid-2">
+            <label class="field" for="setupPassword">
+              <span>Password</span>
+              <input id="setupPassword" type="password" autocomplete="new-password"
+                     placeholder="Buat password kuat" required>
+            </label>
+            <label class="field" for="setupConfirm">
+              <span>Ulangi password</span>
+              <input id="setupConfirm" type="password" autocomplete="new-password"
+                     placeholder="Ketik ulang password" required>
+            </label>
+          </div>
+          <label class="setup-show" for="showPassword">
+            <input id="showPassword" type="checkbox">
+            <span>Tampilkan password</span>
+          </label>
+          <p class="setup-mini" style="margin-top:-6px">
+            Minimal <span data-min-pass>6</span> karakter. Gunakan kombinasi huruf, angka,
+            dan simbol — bukan kata umum.
+          </p>
+          <p class="dialog-error hide" id="step1Error"></p>
+          <div class="setup-actions">
+            <span class="setup-note">Peran otomatis: Administrator (ADMIN)</span>
+            <span class="spacer"></span>
+            <button class="btn primary" type="submit">
+              Lanjut
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+                   style="width:15px;height:15px">
+                <path d="M5 12h14"></path><path d="m13 6 6 6-6 6"></path>
+              </svg>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Langkah 2 -->
+      <div class="setup-panel hide" id="step2" data-panel="2">
+        <div class="setup-card-head">
+          <p class="setup-eyebrow">Langkah 2 dari 3</p>
+          <h1>Path jaringan</h1>
+          <p>
+            Path ini dipakai tombol <b>Buka file</b> dan installer PC pegawai. Keduanya
+            opsional dan bisa diubah kapan saja dari halaman Administrator.
+          </p>
+        </div>
+
+        <form class="setup-form" id="step2Form" novalidate>
+          <label class="field" for="workBase">
+            <span>Workspace (WORK-AREA)</span>
+            <input id="workBase" type="text" autocomplete="off"
+                   placeholder="\\NAS\WORK-AREA">
+            <small class="muted mt-1 block">
+              Folder tempat file kerja sementara disalin saat sesi edit.
+            </small>
+          </label>
+          <label class="field" for="docBase">
+            <span>Root dokumen (DOC-CONTROL)</span>
+            <input id="docBase" type="text" autocomplete="off"
+                   placeholder="\\NAS\DOC-CONTROL">
+            <small class="muted mt-1 block">
+              Path tampilan share dokumen asli (read-only). Tidak mengubah permission NAS.
+            </small>
+          </label>
+          <div class="callout">
+            <div>
+              Gunakan format UNC <code class="mono">\\NAS\SHARE</code> atau drive
+              <code class="mono">W:</code>. Kosongkan bila installer boleh menanyakan
+              path sendiri. Nilai ini hanya dikirim ke PC, bukan ACL share.
+            </div>
+          </div>
+          <p class="dialog-error hide" id="step2Error"></p>
+          <div class="setup-actions">
+            <button class="btn ghost" type="button" id="backTo1">Kembali</button>
+            <span class="spacer"></span>
+            <button class="btn primary" type="submit">Lanjut</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Langkah 3 -->
+      <div class="setup-panel hide" id="step3" data-panel="3">
+        <div class="setup-card-head">
+          <p class="setup-eyebrow">Langkah 3 dari 3</p>
+          <h1>Periksa &amp; selesaikan</h1>
+          <p>
+            Pastikan data berikut benar. Setelah diselesaikan, wizard terkunci dan
+            perubahan dilakukan dari halaman Administrator.
+          </p>
+        </div>
+
+        <dl class="dl setup-summary">
+          <dt>Username</dt><dd class="mono" id="sumUsername">—</dd>
+          <dt>Nama</dt><dd id="sumName">—</dd>
+          <dt>Peran</dt><dd>Administrator (ADMIN)</dd>
+          <dt>Workspace</dt><dd class="mono" id="sumWork">—</dd>
+          <dt>Root dokumen</dt><dd class="mono" id="sumDoc">—</dd>
+        </dl>
+
+        <div class="callout mt-5">
+          <div>
+            Akun administrator, departemen awal (FIN/OPS/HR), dan tipe dokumen awal
+            (SOP, Laporan, Formulir, Notulen, Lain-lain) akan dibuat sekarang.
+            Setelah ini Anda otomatis masuk ke halaman Administrator.
+          </div>
+        </div>
+
+        <p class="dialog-error hide" id="step3Error"></p>
+        <div class="setup-actions">
+          <button class="btn ghost" type="button" id="backTo2">Kembali</button>
+          <span class="spacer"></span>
+          <button class="btn primary" type="button" id="finishSetup">Selesaikan penyiapan</button>
+        </div>
+      </div>
+
+      <!-- Selesai -->
+      <div class="setup-done hide" id="setupDone">
+        <span class="setup-done-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+               style="width:28px;height:28px">
+            <path d="m5 12.5 4.5 4.5L19 7.5"></path>
+          </svg>
+        </span>
+        <h1>Instalasi selesai</h1>
+        <p>
+          Akun administrator <b class="mono" id="doneUsername">—</b> berhasil dibuat dan
+          Anda sudah masuk. Sekarang atur pengguna, departemen, tipe dokumen, dan path
+          dari halaman Administrator.
+        </p>
+        <div class="callout ok">
+          <div>
+            <b>Langkah berikutnya</b>
+            <p class="mt-1">
+              Buat akun Dokumen Control dan pegawai, lalu unduh installer
+              <code class="mono">editgw://</code> untuk PC Windows.
+            </p>
+          </div>
+        </div>
+        <a class="btn primary" href="administrator" id="doneLink">Buka halaman Administrator</a>
+      </div>
+    </section>
+  </main>
+
+  <script src="assets/app.js?v=16"></script>
+  <script src="assets/setup.js?v=16"></script>
+</body>
+</html>

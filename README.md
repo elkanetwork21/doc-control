@@ -46,7 +46,11 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
   terinfeksi langsung dibuang dari staging, ditolak `422 virus_detected`, dan
   dicatat di audit. Hasil pindai (bersih/skipped/tidak tersedia) tampil di UI.
   Bisa lewat daemon `clamd` (cepat) atau binary `clamscan`.
-- Skrip demo + 37 test (end-to-end + unit pemindai virus).
+- **Wizard penyiapan awal** di `/setup`: 3 langkah (akun administrator →
+  path jaringan → ringkasan) dengan pemeriksaan database, folder, dan antivirus.
+  Muncul otomatis pada instalasi baru, terkunci setelah selesai, dan pengaturan
+  lanjutan tetap di halaman Administrator.
+- Skrip demo + 41 test (end-to-end + unit pemindai virus + setup wizard).
 
 ## Coba cepat
 
@@ -63,11 +67,27 @@ mesin itu, jalankan dengan `DOCGW_AV_MODE=off` (pemindaian dilewati dan UI
 menandai “belum dipindai”) atau pasang ClamAV lalu pakai `DOCGW_AV_MODE=clamd`.
 Untuk produksi lihat **[docs/INSTALL-NAS.md](docs/INSTALL-NAS.md)**.
 
+`--seed` sudah membuat akun ADMIN demo (`it`), jadi wizard dilewati. Untuk
+instalasi baru tanpa data demo, wizard muncul otomatis saat halaman pertama
+dibuka:
+
+1. **Akun administrator** — username (default `admin`), nama, dan password.
+2. **Path jaringan** — Root dokumen `\\NAS\DOC-CONTROL` dan Workspace
+   `\\NAS\WORK-AREA` (opsional, bisa diubah kapan saja).
+3. **Ringkasan** — periksa, lalu **Selesaikan penyiapan**. Akun langsung masuk
+   ke halaman Administrator.
+
+Wizard hanya berjalan sekali. Setelah selesai, `/setup` dialihkan ke login dan
+API setup menolak permintaan baru (`403 setup_locked`). Untuk instalasi otomatis
+atau headless, `python3 run.py ... --init` tetap tersedia (password dari env
+`DOCGW_ADMIN_PASSWORD`).
+
 Halaman:
 
 | URL | Peran | Isi |
 |---|---|---|
-| `/` | semua | pemilih peran + status gateway |
+| `/` | semua | pemilih peran + status gateway (instalasi baru diarahkan ke wizard) |
+| `/setup` | semua (sekali) | wizard penyiapan awal: admin, path jaringan, ringkasan |
 | `/user` | USER | dokumen, minta edit, redeem token, sesi aktif, riwayat |
 | `/doc-control` | DOC_CONTROL | antrean approve/reject, token, monitor sesi, penjelajah + kelola file, audit |
 | `/administrator` | ADMIN | health, pengguna, semua transaksi, audit + ekspor CSV |
@@ -150,8 +170,8 @@ transaksi DB di-rollback, jadi user bisa mencoba lagi selama token berlaku.
 
 ## API
 
-Semua butuh header `X-Actor: <username>` (kecuali `/api/health`, `/api/users`,
-dan endpoint helper `/api/client/*`).
+Semua butuh header `X-Actor: <username>` (kecuali `/api/health`, `/api/setup`,
+`/api/setup/status`, `/api/users`, dan endpoint helper `/api/client/*`).
 
 `/api/documents` otomatis difilter per departemen: role `USER` hanya melihat
 dokumen dengan `department` miliknya, sedangkan `DOC_CONTROL` dan `ADMIN`
@@ -161,6 +181,8 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | Method | Path | Role | Fungsi |
 |---|---|---|---|
 | GET | `/api/health` | - | health check + status pemindai (`antivirus`: mode, engine, required) |
+| GET | `/api/setup/status` | - | status wizard + pemeriksaan database/folder/antivirus (publik) |
+| POST | `/api/setup` | - | `{username, display_name, password, work_smb_base?, doc_smb_base?}` — buat ADMIN pertama; `403 setup_locked` setelah selesai |
 | GET | `/api/config` | user | `work_smb_base` + `doc_smb_base` untuk path SMB di UI |
 | POST | `/api/settings` | ADMIN | `{doc_smb_base?, work_smb_base?}` — path share, langsung dipakai UI & installer |
 | GET | `/api/client/setup.cmd` | - | installer 1 file (`Pasang-EditGateway.cmd`), path WORK-AREA sudah di dalamnya |
@@ -509,7 +531,7 @@ sebagai UID yang punya ACL RW hanya di kedua share itu. Panduan lengkapnya:
 
 ## Catatan pengujian di mesin ini
 
-- `python3 -m unittest discover -s tests -v` → **37 test lulus** (termasuk
+- `python3 -m unittest discover -s tests -v` → **41 test lulus** (termasuk
   pemindaian upload: bersih, terinfeksi, pemindai tidak tersedia, inisialisasi
   akun admin produksi tanpa data demo, serta pratinjau: inline PDF, isolasi
   departemen, file staging, traversal, dan format yang ditolak).

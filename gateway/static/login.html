@@ -12,7 +12,7 @@
     document.write('<base href="' + base + '">');
   })();
 </script>
-<link rel="stylesheet" href="assets/app.css?v=15">
+<link rel="stylesheet" href="assets/app.css?v=16">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0d1b3a">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -159,8 +159,8 @@
     </section>
   </main>
 
-  <script src="assets/app.js?v=15"></script>
-  <script src="assets/pwa-install.js?v=15"></script>
+  <script src="assets/app.js?v=16"></script>
+  <script src="assets/pwa-install.js?v=16"></script>
   <script>
   (async function () {
     const toggle = document.getElementById("togglePassword");
@@ -175,6 +175,14 @@
         password.focus();
       });
     }
+
+    try {
+      const setup = await api("api/setup/status");
+      if (!setup.initialized) {
+        location.replace("setup" + location.search);
+        return;
+      }
+    } catch (e) { /* server lama tanpa endpoint setup */ }
 
     document.getElementById("sessionCheck").classList.remove("hide");
     try {
