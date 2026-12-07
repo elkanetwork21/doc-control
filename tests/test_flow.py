@@ -13,6 +13,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from datetime import timedelta
@@ -75,14 +76,14 @@ class GatewayCase(unittest.TestCase):
         self.assertEqual(status, expect, f"{method} {path} -> {status}: {payload}")
         return payload
 
-    def ask_and_approve(self, actor, doc_code="DC-OPS-001", hours=4, ttl=24):
+    def ask_and_approve(self, actor, doc_code="DC-FIN-002", hours=4, ttl=24):
         request = self.call("POST", "/api/requests", actor, {
             "doc_code": doc_code, "reason": "Revisi POC", "duration_hours": hours})
         approved = self.call("POST", f"/api/requests/{request['id']}/approve",
                              "dewi", {"token_ttl_hours": ttl})
         return request, approved
 
-    def checkout(self, actor, doc_code="DC-OPS-001", hours=4):
+    def checkout(self, actor, doc_code="DC-FIN-002", hours=4):
         _, approved = self.ask_and_approve(actor, doc_code, hours)
         return self.call("POST", "/api/tokens/redeem", actor,
                          {"token": approved["token"]})
@@ -103,6 +104,23 @@ class GatewayCase(unittest.TestCase):
         docs = self.call("GET", "/api/documents", actor)["documents"]
         return next(item for item in docs if item["doc_code"] == code)
 
+    def raw(self, path, actor=None):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}")
+        if actor:
+            request.add_header("X-Actor", actor)
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return response.status, response.headers, response.read()
+
+    def set_department(self, username, department):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("UPDATE users SET department = ? WHERE username = ?",
+                         (department, username))
+            conn.commit()
+        finally:
+            conn.close()
+
     def backdate(self, checkout_id, hours=1):
         conn = sqlite3.connect(self.db_path)
         try:
@@ -117,13 +135,17 @@ class GatewayCase(unittest.TestCase):
     def test_01_health_and_seed(self):
         self.assertEqual(self.call("GET", "/api/health"), {"ok": True})
         docs = self.call("GET", "/api/documents", "budi")["documents"]
-        self.assertEqual(len(docs), 4)
+        # budi (FIN) hanya melihat dokumen departemennya sendiri.
+        self.assertEqual({doc["doc_code"] for doc in docs}, {"DC-FIN-002"})
         self.assertTrue(all(doc["status"] == "AVAILABLE" for doc in docs))
+        # Dokumen Control dan IT tetap melihat semua departemen.
+        for actor in ("dewi", "it"):
+            self.assertEqual(len(self.call("GET", "/api/documents", actor)["documents"]), 4)
 
     def test_02_full_flow(self):
-        before_hash = self.doc("DC-OPS-001")["hash"]
+        before_hash = self.doc("DC-FIN-002")["hash"]
         request = self.call("POST", "/api/requests", "budi", {
-            "doc_code": "DC-OPS-001", "reason": "Update prosedur", "duration_hours": 4})
+            "doc_code": "DC-FIN-002", "reason": "Update prosedur", "duration_hours": 4})
         self.assertEqual(request["status"], "PENDING")
 
         approved = self.call("POST", f"/api/requests/{request['id']}/approve",
@@ -136,7 +158,7 @@ class GatewayCase(unittest.TestCase):
         work_file = self.work(checkout["work_path"])
         self.assertTrue(work_file.is_file())
         self.assertEqual(work_file.read_bytes(),
-                         self.source("sop/sop-operasional-gudang.docx").read_bytes())
+                         self.source("finance/laporan-bulanan.xlsx").read_bytes())
 
         # user mengedit file di work area, bukan di DOC-CONTROL
         work_file.write_bytes(work_file.read_bytes() + b"\nRevisi POC.\n")
@@ -145,10 +167,10 @@ class GatewayCase(unittest.TestCase):
                               "budi", {"note": "selesai"})
         self.assertEqual(submitted["status"], "SUBMITTED")
         self.assertIn(b"Revisi POC.",
-                      self.source("sop/sop-operasional-gudang.docx").read_bytes())
+                      self.source("finance/laporan-bulanan.xlsx").read_bytes())
         self.assertFalse(work_file.exists(), "work area harus dibersihkan setelah submit")
 
-        doc = self.doc("DC-OPS-001")
+        doc = self.doc("DC-FIN-002")
         self.assertEqual(doc["status"], "AVAILABLE")
         self.assertNotEqual(doc["hash"], before_hash)
 
@@ -190,12 +212,13 @@ class GatewayCase(unittest.TestCase):
         self.assertEqual(rejected["status"], "REJECTED")
 
     def test_06_duplicate_request_blocked(self):
-        body = {"doc_code": "DC-HR-003", "reason": "Revisi", "duration_hours": 2}
+        body = {"doc_code": "DC-FIN-002", "reason": "Revisi", "duration_hours": 2}
         self.call("POST", "/api/requests", "budi", body)
         dupe = self.call("POST", "/api/requests", "budi", body, expect=409)
         self.assertEqual(dupe["error"], "duplicate_request")
 
     def test_07_only_one_checkout_per_document(self):
+        self.set_department("sari", "FIN")  # satu dokumen, dua pegawai
         _, budi = self.ask_and_approve("budi")
         _, sari = self.ask_and_approve("sari")
         self.call("POST", "/api/tokens/redeem", "budi", {"token": budi["token"]})
@@ -217,7 +240,7 @@ class GatewayCase(unittest.TestCase):
     def test_08_conflict_when_source_changed(self):
         checkout = self.checkout("budi")
         # simulasikan doc control mengubah file otoritatif saat sesi berjalan
-        self.source("sop/sop-operasional-gudang.docx").write_text(
+        self.source("finance/laporan-bulanan.xlsx").write_text(
             "Versi baru dari doc control\n", encoding="utf-8")
         self.work(checkout["work_path"]).write_text("Hasil edit user\n", encoding="utf-8")
 
@@ -225,9 +248,9 @@ class GatewayCase(unittest.TestCase):
                              "budi", {}, expect=409)
         self.assertEqual(conflict["error"], "conflict")
         self.assertTrue(Path(conflict["conflict_copy"]).is_file())
-        self.assertEqual(self.source("sop/sop-operasional-gudang.docx")
+        self.assertEqual(self.source("finance/laporan-bulanan.xlsx")
                          .read_text(encoding="utf-8"), "Versi baru dari doc control\n")
-        self.assertEqual(self.doc("DC-OPS-001")["status"], "AVAILABLE")
+        self.assertEqual(self.doc("DC-FIN-002")["status"], "AVAILABLE")
 
     def test_09_submit_after_expiry_rejected(self):
         checkout = self.checkout("budi")
@@ -238,8 +261,8 @@ class GatewayCase(unittest.TestCase):
                             "budi", {}, expect=410)
         self.assertEqual(expired["error"], "checkout_expired")
         self.assertNotIn(b"edit terlambat",
-                         self.source("sop/sop-operasional-gudang.docx").read_bytes())
-        self.assertEqual(self.doc("DC-OPS-001")["status"], "AVAILABLE")
+                         self.source("finance/laporan-bulanan.xlsx").read_bytes())
+        self.assertEqual(self.doc("DC-FIN-002")["status"], "AVAILABLE")
 
         # permintaan baru tetap bisa jalan
         again = self.checkout("budi")
@@ -252,9 +275,10 @@ class GatewayCase(unittest.TestCase):
         self.assertEqual(denied["error"], "forbidden")
         result = self.call("POST", "/api/maintenance/expire", "it", {})
         self.assertEqual(len(result["expired"]), 1)
-        self.assertEqual(self.doc("DC-OPS-001")["status"], "AVAILABLE")
+        self.assertEqual(self.doc("DC-FIN-002")["status"], "AVAILABLE")
 
     def test_11_concurrent_redeem_has_one_winner(self):
+        self.set_department("sari", "FIN")  # satu dokumen, dua pegawai
         _, budi = self.ask_and_approve("budi")
         _, sari = self.ask_and_approve("sari")
         results = {}
@@ -421,6 +445,210 @@ class GatewayCase(unittest.TestCase):
         # Dikosongkan -> kembali menanyakan path, config jadi null.
         self.call("POST", "/api/settings", "it", {"work_smb_base": ""})
         self.assertIsNone(self.call("GET", "/api/config", "budi")["work_smb_base"])
+
+
+    def test_20_dokumen_terbatas_per_departemen(self):
+        budi_docs = self.call("GET", "/api/documents", "budi")["documents"]
+        self.assertTrue(budi_docs)
+        self.assertTrue(all(doc["department"] == "FIN" for doc in budi_docs))
+
+        sari_docs = self.call("GET", "/api/documents", "sari")["documents"]
+        self.assertTrue(sari_docs)
+        self.assertTrue(all(doc["department"] == "OPS" for doc in sari_docs))
+
+        # Dokumen departemen lain tidak bisa diajukan walau kode dokumennya diketahui.
+        denied = self.call("POST", "/api/requests", "budi", {
+            "doc_code": "DC-OPS-001", "reason": "coba lintas departemen",
+            "duration_hours": 2}, expect=403)
+        self.assertEqual(denied["error"], "forbidden")
+        denied = self.call("POST", "/api/requests", "sari", {
+            "doc_code": "DC-FIN-002", "reason": "coba lintas departemen",
+            "duration_hours": 2}, expect=403)
+        self.assertEqual(denied["error"], "forbidden")
+
+        # Dokumen Control tetap bisa approve lintas departemen (bukan filter tampilan saja).
+        request = self.call("POST", "/api/requests", "sari", {
+            "doc_code": "DC-OPS-001", "reason": "revisi SOP", "duration_hours": 2})
+        self.call("POST", f"/api/requests/{request['id']}/approve", "dewi", {})
+
+        # Sesi yang masih berjalan juga ditutup untuk departemen baru:
+        # pindahkan budi ke HR, submit ke dokumen FIN harus ditolak.
+        checkout = self.checkout("budi")
+        self.set_department("budi", "HR")
+        blocked = self.call("POST", f"/api/checkouts/{checkout['id']}/submit",
+                            "budi", {}, expect=403)
+        self.assertEqual(blocked["error"], "forbidden")
+
+    def test_21_ganti_password_sendiri(self):
+        wrong = self.call("POST", "/api/me/password", "budi", {
+            "current_password": "salah", "new_password": "rahasia123"}, expect=401)
+        self.assertEqual(wrong["error"], "invalid_credentials")
+
+        short = self.call("POST", "/api/me/password", "budi", {
+            "current_password": "password123", "new_password": "123"}, expect=400)
+        self.assertEqual(short["error"], "invalid_password")
+
+        same = self.call("POST", "/api/me/password", "budi", {
+            "current_password": "password123", "new_password": "password123"}, expect=400)
+        self.assertEqual(same["error"], "invalid_password")
+
+        ok = self.call("POST", "/api/me/password", "budi", {
+            "current_password": "password123", "new_password": "rahasia123"})
+        self.assertTrue(ok["ok"])
+
+        self.call("POST", "/api/login", None, {
+            "username": "budi", "password": "password123"}, expect=401)
+        login = self.call("POST", "/api/login", None, {
+            "username": "budi", "password": "rahasia123"})
+        self.assertTrue(login["token"])
+
+        audit = self.call("GET", "/api/audit?limit=20", "dewi")["audit"]
+        self.assertIn("user.password_changed", {row["action"] for row in audit})
+
+    def test_22_admin_membuat_user_dengan_password_dan_departemen(self):
+        # Password wajib: tidak ada lagi diam-diam memakai password default.
+        missing_password = self.call("POST", "/api/users", "it", {
+            "username": "rudi", "display_name": "Rudi", "role": "USER",
+            "department": "HR"}, expect=400)
+        self.assertEqual(missing_password["error"], "invalid_password")
+
+        # USER wajib punya departemen supaya akses dokumennya jelas.
+        missing_dept = self.call("POST", "/api/users", "it", {
+            "username": "rudi", "display_name": "Rudi", "role": "USER",
+            "password": "rahasia123"}, expect=400)
+        self.assertEqual(missing_dept["error"], "invalid_department")
+
+        created = self.call("POST", "/api/users", "it", {
+            "username": "rudi", "display_name": "Rudi", "role": "USER",
+            "department": "hr", "password": "rahasia123"})
+        self.assertEqual(created["department"], "HR")
+        self.assertNotIn("password_hash", created)
+
+        docs = self.call("GET", "/api/documents", "rudi")["documents"]
+        self.assertTrue(docs)
+        self.assertTrue(all(doc["department"] == "HR" for doc in docs))
+
+        login = self.call("POST", "/api/login", None, {
+            "username": "rudi", "password": "rahasia123"})
+        self.assertTrue(login["token"])
+
+        # Dokumen Control/IT tidak terikat departemen.
+        dc = self.call("POST", "/api/users", "it", {
+            "username": "dc2", "display_name": "DC Dua", "role": "DOC_CONTROL",
+            "password": "rahasia123"})
+        self.assertEqual(dc["department"], "")
+
+
+    def test_23_kelola_departemen(self):
+        depts = self.call("GET", "/api/departments?include_inactive=1", "it")["departments"]
+        self.assertTrue({"FIN", "OPS", "HR"} <= {d["code"] for d in depts})
+
+        self.call("POST", "/api/departments", "dewi",
+                  {"code": "LEG", "name": "Legal"}, expect=403)
+
+        created = self.call("POST", "/api/departments", "it",
+                            {"code": "leg", "name": "Legal"})
+        self.assertEqual(created["code"], "LEG")
+
+        duplicate = self.call("POST", "/api/departments", "it",
+                              {"code": "LEG", "name": "Legal 2"}, expect=409)
+        self.assertEqual(duplicate["error"], "duplicate_department")
+
+        self.call("POST", "/api/users", "it", {
+            "username": "legal1", "display_name": "Legal Satu", "role": "USER",
+            "department": "LEG", "password": "rahasia123"})
+
+        # Ganti kode departemen -> referensi pengguna ikut berubah.
+        updated = self.call(
+            "POST", f"/api/departments/{created['id']}/update", "it",
+            {"code": "LAW", "name": "Legal & Compliance"})
+        self.assertEqual(updated["code"], "LAW")
+        users = self.call("GET", "/api/users", "it")["users"]
+        legal = next(user for user in users if user["username"] == "legal1")
+        self.assertEqual(legal["department"], "LAW")
+
+        # Tidak bisa dinonaktifkan selama masih dipakai.
+        in_use = self.call(
+            "POST", f"/api/departments/{created['id']}/update", "it",
+            {"active": False}, expect=409)
+        self.assertEqual(in_use["error"], "department_in_use")
+
+        unknown = self.call("POST", "/api/users", "it", {
+            "username": "tanpa_dept", "display_name": "Tanpa Dept",
+            "role": "USER", "department": "ZZZ", "password": "rahasia123"},
+            expect=400)
+        self.assertEqual(unknown["error"], "invalid_department")
+
+    def test_24_kelola_file_penjelajah(self):
+        root = self.storage.doc_root
+
+        created = self.call("POST", "/api/doc-folders", "dewi", {"path": "arsip"})
+        self.assertEqual(created["path"], "arsip")
+        self.assertTrue((root / "arsip").is_dir())
+        self.call("POST", "/api/doc-folders", "dewi", {"path": "arsip"}, expect=409)
+        self.call("POST", "/api/doc-folders", "dewi", {"path": "../evil"}, expect=400)
+
+        # Pindah file -> path di database ikut berubah.
+        moved = self.call("POST", "/api/doc-files/move", "dewi", {
+            "path": "finance/laporan-bulanan.xlsx", "target_folder": "arsip"})
+        self.assertEqual(moved["path"], "arsip/laporan-bulanan.xlsx")
+        self.assertTrue((root / "arsip/laporan-bulanan.xlsx").is_file())
+
+        conn = sqlite3.connect(self.db_path)
+        try:
+            nas_path = conn.execute(
+                "SELECT nas_path FROM documents WHERE doc_code = 'DC-FIN-002'"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(nas_path, "arsip/laporan-bulanan.xlsx")
+
+        renamed = self.call("POST", "/api/doc-files/rename", "dewi", {
+            "path": "arsip/laporan-bulanan.xlsx", "new_name": "laporan-2026.xlsx"})
+        self.assertEqual(renamed["path"], "arsip/laporan-2026.xlsx")
+
+        folder = self.call("POST", "/api/doc-folders/rename", "dewi", {
+            "path": "arsip", "new_name": "arsip-lama"})
+        self.assertEqual(folder["path"], "arsip-lama")
+        self.assertTrue((root / "arsip-lama/laporan-2026.xlsx").is_file())
+
+        conn = sqlite3.connect(self.db_path)
+        try:
+            nas_path = conn.execute(
+                "SELECT nas_path FROM documents WHERE doc_code = 'DC-FIN-002'"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(nas_path, "arsip-lama/laporan-2026.xlsx")
+
+        # Dokumen tetap muncul untuk pegawai FIN walau path berubah.
+        docs = self.call("GET", "/api/documents", "budi")["documents"]
+        self.assertIn("DC-FIN-002", {doc["doc_code"] for doc in docs})
+
+        # Dokumen yang sedang diedit tidak boleh dipindah.
+        self.checkout("budi")
+        locked = self.call("POST", "/api/doc-files/move", "dewi", {
+            "path": "arsip-lama/laporan-2026.xlsx", "target_folder": ""}, expect=409)
+        self.assertEqual(locked["error"], "document_locked")
+
+        # Buka file: hanya Dokumen Control/IT, dan path traversal ditolak.
+        status, headers, body = self.raw(
+            "/api/doc-file?path=" + urllib.parse.quote("arsip-lama/laporan-2026.xlsx"),
+            "dewi")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, (root / "arsip-lama/laporan-2026.xlsx").read_bytes())
+        self.assertIn("attachment", headers.get("Content-Disposition", ""))
+
+        status, headers, _ = self.raw(
+            "/api/doc-file?path=" + urllib.parse.quote("hr/form-pengajuan-cuti.pdf"),
+            "it")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get_content_type(), "application/pdf")
+        self.assertIn("inline", headers.get("Content-Disposition", ""))
+
+        self.call("GET", "/api/doc-file?path=hr/form-pengajuan-cuti.pdf",
+                  "budi", expect=403)
+        self.call("GET", "/api/doc-file?path=../gateway.db", "dewi", expect=400)
 
 
 if __name__ == "__main__":

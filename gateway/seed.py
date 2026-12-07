@@ -5,11 +5,21 @@ from . import clock
 from .demo_docs import write_docx, write_pdf, write_text, write_xlsx
 from .service import _hash_password
 
+# Departemen bisa dikelola IT dari UI; kode ini juga dipakai sebagai folder
+# default saat dokumen baru disetujui.
+DEPARTMENTS = [
+    ("FIN", "Finance"),
+    ("OPS", "Operasional"),
+    ("HR", "Human Resources"),
+]
+
+# Pegawai hanya melihat dokumen departemennya sendiri (FIN/OPS/HR);
+# Dokumen Control dan IT melihat semua departemen.
 USERS = [
-    ("budi", "Budi Santoso", "budi@example.local", "USER"),
-    ("sari", "Sari Wulandari", "sari@example.local", "USER"),
-    ("dewi", "Dewi (Dokumen Control)", "dewi@example.local", "DOC_CONTROL"),
-    ("it", "IT Administrator", "it@example.local", "ADMIN"),
+    ("budi", "Budi Santoso", "budi@example.local", "USER", "FIN"),
+    ("sari", "Sari Wulandari", "sari@example.local", "USER", "OPS"),
+    ("dewi", "Dewi (Dokumen Control)", "dewi@example.local", "DOC_CONTROL", ""),
+    ("it", "IT Administrator", "it@example.local", "ADMIN", ""),
 ]
 
 
@@ -102,18 +112,32 @@ def seed(gateway):
     conn = gateway.db.conn()
     now_iso = clock.iso(gateway.now())
 
-    for username, display_name, email, role in USERS:
+    for username, display_name, email, role, department in USERS:
         conn.execute(
             "INSERT OR IGNORE INTO users (username, display_name, email, role,"
-            " active, password_hash, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)",
-            (username, display_name, email, role, _hash_password("password123"),
-             now_iso))
+            " department, active, password_hash, created_at)"
+            " VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+            (username, display_name, email, role, department,
+             _hash_password("password123"), now_iso))
     # Pastikan user lama (tanpa password_hash) mendapat password default.
-    for username, _dn, _em, _role in USERS:
+    for username, _dn, _em, _role, _dept in USERS:
         conn.execute(
             "UPDATE users SET password_hash = ? WHERE username = ? AND "
             "(password_hash IS NULL OR password_hash = '')",
             (_hash_password("password123"), username))
+    # Backfill departemen untuk user demo lama yang belum punya departemen.
+    for username, _dn, _em, _role, department in USERS:
+        if department:
+            conn.execute(
+                "UPDATE users SET department = ? WHERE username = ? AND "
+                "(department IS NULL OR department = '')",
+                (department, username))
+
+    # departemen default (IT bisa tambah/edit dari halaman Administrator)
+    for code, name in DEPARTMENTS:
+        conn.execute(
+            "INSERT OR IGNORE INTO departments (code, name, active, created_at)"
+            " VALUES (?, ?, 1, ?)", (code, name, now_iso))
 
     # tipe dokumen default (IT bisa tambah/edit)
     default_types = [

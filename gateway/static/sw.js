@@ -1,4 +1,4 @@
-const CACHE_NAME = 'editgw-v11';
+const CACHE_NAME = 'editgw-v13';
 const SHELL = [
   './',
   './login.html',

@@ -67,6 +67,61 @@ class Storage:
     def source_hash(self, nas_path):
         return sha256_file(self.source_path(nas_path))
 
+    # ----- BROWSER DOKUMEN (DOC-CONTROL) -------------------------------
+    def doc_relative(self, relative):
+        """Normalisasi path relatif; tolak traversal, bukan menebak-nebak."""
+        text = (relative or "").strip().replace("\\", "/").strip("/")
+        parts = [part for part in text.split("/") if part]
+        if any(part in (".", "..") for part in parts):
+            raise StorageError("Path tidak valid.")
+        return "/".join(parts)
+
+    def doc_dir(self, relative):
+        path = _safe_join(self.doc_root, self.doc_relative(relative))
+        if not path.is_dir():
+            raise StorageError("Folder tidak ditemukan.")
+        return path
+
+    def create_doc_folder(self, relative):
+        path = _safe_join(self.doc_root, self.doc_relative(relative))
+        if path == self.doc_root:
+            raise StorageError("Nama folder wajib diisi.")
+        if path.exists():
+            raise StorageError("Folder atau file dengan nama itu sudah ada.")
+        path.mkdir(parents=True)
+        return path
+
+    def rename_doc_folder(self, relative, new_name):
+        source = self.doc_dir(relative)
+        if source == self.doc_root:
+            raise StorageError("Root dokumen tidak bisa diubah namanya.")
+        target = source.parent / new_name
+        if target.exists():
+            raise StorageError("Folder atau file dengan nama itu sudah ada.")
+        source.rename(target)
+        return target
+
+    def move_doc_file(self, relative, target_folder):
+        source = self.source_path(self.doc_relative(relative))
+        target_dir = self.doc_dir(target_folder)
+        target = target_dir / source.name
+        if target == source:
+            raise StorageError("File sudah berada di folder itu.")
+        if target.exists():
+            raise StorageError("File dengan nama itu sudah ada di folder tujuan.")
+        shutil.move(str(source), str(target))
+        return target
+
+    def rename_doc_file(self, relative, new_name):
+        source = self.source_path(self.doc_relative(relative))
+        target = source.parent / new_name
+        if target == source:
+            raise StorageError("Nama file tidak berubah.")
+        if target.exists():
+            raise StorageError("File dengan nama itu sudah ada.")
+        source.rename(target)
+        return target
+
     # ----- UPLOAD STAGING ---------------------------------------------
     def save_upload(self, filename, content):
         """Simpan file yang diunggah ke area staging. Return relative path."""

@@ -686,7 +686,15 @@
   }
 
   .file-tree .ft-row {
-    @apply flex items-center gap-1.5 rounded-md px-1.5 py-1;
+    @apply flex flex-wrap items-center gap-1.5 rounded-md px-1.5 py-1;
+  }
+
+  .file-tree .ft-actions {
+    @apply ml-2 flex shrink-0 items-center gap-2;
+  }
+
+  .file-tree .ft-actions .btn.link {
+    @apply text-[11.5px];
   }
 
   .file-tree .ft-folder {
@@ -702,7 +710,23 @@
   }
 
   .file-tree .ft-icon {
-    @apply w-4 text-center text-[12px] text-slate-400;
+    @apply grid w-4 shrink-0 place-items-center text-slate-400;
+  }
+
+  .file-tree .ft-icon svg {
+    @apply h-4 w-4;
+  }
+
+  .file-tree .ft-folder .ft-icon {
+    @apply text-blue-500;
+  }
+
+  .file-tree .ft-toggle svg {
+    @apply h-3 w-3 text-slate-400 transition-transform;
+  }
+
+  .file-tree .ft-toggle svg.is-open {
+    transform: rotate(90deg);
   }
 
   .file-tree .ft-meta {

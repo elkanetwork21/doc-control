@@ -41,7 +41,31 @@ function render() {
   renderHistory();
   renderUploadForm();
   renderUploads();
+  renderAccount();
   updateCountdowns();
+}
+
+/* ------------------------------------------------------------------ akun */
+function renderAccount() {
+  const me = (App.users && App.users[0]) || {};
+  const set = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  };
+  set("accUsername", me.username || "—");
+  set("accName", me.display_name || "—");
+  set("accDepartment", me.department || "—");
+  set("accRole", me.role ? (ROLE_LABEL[me.role] || me.role) : "—");
+  set("accScope", me.role === "USER"
+    ? (me.department ? "Dokumen departemen " + me.department : "Belum ada departemen — hubungi IT")
+    : "Semua departemen");
+
+  const hint = document.getElementById("docScopeHint");
+  if (hint) {
+    hint.textContent = me.role === "USER" && me.department
+      ? "read-only · hanya departemen " + me.department
+      : "read-only untuk pegawai";
+  }
 }
 
 /* -------------------------------------------------------------------- KPI */
@@ -587,5 +611,45 @@ document.getElementById("sessions").addEventListener("click", (event) => {
   const cancelBtn = event.target.closest("button[data-cancel]");
   if (cancelBtn) cancelCheckout(Number(cancelBtn.getAttribute("data-cancel")));
 });
+
+/* --------------------------------------------------------------- password */
+const passwordForm = document.getElementById("passwordForm");
+if (passwordForm) {
+  passwordForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const current = document.getElementById("pwdCurrent").value;
+    const next = document.getElementById("pwdNew").value;
+    const confirm = document.getElementById("pwdConfirm").value;
+    const status = document.getElementById("pwdStatus");
+    const submit = document.getElementById("pwdSubmit");
+    const fail = (message) => {
+      if (status) status.textContent = message;
+      toast(message, "err");
+    };
+
+    if (!current || !next || !confirm) { fail("Isi semua kolom password."); return; }
+    if (next.length < 6) { fail("Password baru minimal 6 karakter."); return; }
+    if (next !== confirm) { fail("Ulangi password baru tidak sama."); return; }
+    if (next === current) { fail("Password baru harus berbeda dari password lama."); return; }
+
+    if (status) status.textContent = "Menyimpan…";
+    if (submit) { submit.disabled = true; submit.textContent = "Menyimpan…"; }
+    try {
+      await api("api/me/password", {
+        method: "POST",
+        body: { current_password: current, new_password: next },
+      });
+      passwordForm.reset();
+      if (status) status.textContent = "Password berhasil diubah.";
+      toast("Password berhasil diubah. Gunakan password baru saat login berikutnya.", "ok");
+    } catch (err) {
+      const message = err.message || "Gagal mengubah password.";
+      if (status) status.textContent = message;
+      toast(message, "err");
+    } finally {
+      if (submit) { submit.disabled = false; submit.textContent = "Simpan password"; }
+    }
+  });
+}
 
 initRolePage("USER", load);

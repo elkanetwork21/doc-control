@@ -10,6 +10,7 @@ const A = {
   checkouts: [],
   audit: [],
   types: [],
+  departments: [],
   dbTables: [],
   health: { ok: null, latency: null, at: null, error: null },
   reqStatus: "ALL",
@@ -28,6 +29,7 @@ async function load(quiet) {
       api("api/checkouts?scope=all"),
       api("api/audit?limit=200"),
       api("api/document-types?include_inactive=1"),
+      api("api/departments?include_inactive=1"),
       api("api/db/tables"),
       checkHealth(),
     ]);
@@ -38,7 +40,8 @@ async function load(quiet) {
     A.checkouts = results[4].checkouts || [];
     A.audit = results[5].audit || [];
     A.types = results[6].document_types || [];
-    A.dbTables = (results[7].tables || []);
+    A.departments = results[7].departments || [];
+    A.dbTables = (results[8].tables || []);
     render();
     populateDbTables();
     loadDbTable();
@@ -76,6 +79,7 @@ function render() {
   renderUsers();
   renderDocs();
   renderTypes();
+  renderDepartments();
   renderRequests();
   renderUnusedTokens();
   renderCheckouts();
@@ -198,6 +202,18 @@ function openUserDialog(username) {
           { value: "ADMIN", label: "ADMIN (IT)" },
         ],
         value: user ? user.role : "USER" },
+      { name: "department", label: "Departemen (wajib untuk USER)", type: "select",
+        options: [{ value: "", label: "— tidak perlu (DC/IT) —" }].concat(
+          A.departments
+            .filter((d) => d.active || (user && d.code === user.department))
+            .map((d) => ({
+              value: d.code,
+              label: `${d.code} — ${d.name}${d.active ? "" : " (nonaktif)"}`,
+            }))),
+        value: user ? (user.department || "") : "" },
+      { name: "password", label: isEdit ? "Password baru (opsional)" : "Password",
+        type: "password", required: !isEdit,
+        placeholder: isEdit ? "Kosongkan bila tidak diubah" : "Minimal 6 karakter" },
       ...(isEdit ? [{ name: "active", label: "Aktif", type: "select", required: true,
         options: [{ value: "1", label: "Aktif" }, { value: "0", label: "Nonaktif" }],
         value: user.active ? "1" : "0" }] : []),
@@ -211,6 +227,8 @@ function openUserDialog(username) {
               display_name: values.display_name,
               email: values.email || null,
               role: values.role,
+              department: values.department || "",
+              password: values.password || undefined,
               active: values.active === "1",
             },
           });
@@ -223,6 +241,8 @@ function openUserDialog(username) {
               display_name: values.display_name,
               email: values.email || null,
               role: values.role,
+              department: values.department || "",
+              password: values.password,
             },
           });
           toast("Pengguna ditambahkan.", "ok");
@@ -246,6 +266,7 @@ function renderUsers() {
       <td>${esc(user.display_name || "—")}</td>
       <td>${esc(user.email || "—")}</td>
       <td>${roleTag(user.role)}</td>
+      <td>${user.department ? `<span class="mono">${esc(user.department)}</span>` : '<span class="muted small">semua</span>'}</td>
       <td>${user.active ? '<span class="badge s-CHECKED_IN"><i></i>Aktif</span>' : '<span class="badge s-EXPIRED"><i></i>Nonaktif</span>'}</td>
       <td class="right">
         <div class="row" style="justify-content:flex-end">
@@ -256,7 +277,89 @@ function renderUsers() {
           <button class="btn danger sm" type="button" data-del-user="${esc(user.username)}">Hapus</button>
         </div>
       </td>
-    </tr>`).join("") || '<tr><td colspan="6"><div class="empty">Belum ada pengguna.</div></td></tr>';
+    </tr>`).join("") || '<tr><td colspan="7"><div class="empty">Belum ada pengguna.</div></td></tr>';
+}
+
+function departmentUsage(code) {
+  const users = A.users.filter((u) => u.department === code).length;
+  const docs = A.docs.filter((d) => d.department === code).length;
+  return `${users} user · ${docs} dokumen`;
+}
+
+function renderDepartments() {
+  const tbody = document.getElementById("deptRows");
+  if (!tbody) return;
+  const count = document.getElementById("deptCount");
+  if (count) {
+    count.textContent = `${A.departments.filter((d) => d.active).length} aktif`;
+  }
+  if (!A.departments.length) {
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty">Belum ada departemen.</div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = A.departments.map((dept) => `
+    <tr>
+      <td class="mono">${esc(dept.code)}</td>
+      <td>${esc(dept.name)}</td>
+      <td class="cell-meta">${esc(departmentUsage(dept.code))}</td>
+      <td>${dept.active
+        ? '<span class="badge s-CHECKED_IN"><i></i>Aktif</span>'
+        : '<span class="badge s-EXPIRED"><i></i>Nonaktif</span>'}</td>
+      <td class="right">
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn ghost sm" type="button" data-edit-dept="${dept.id}">Edit</button>
+          ${dept.active
+            ? `<button class="btn danger sm" type="button" data-toggle-dept="${dept.id}" data-active="0">Nonaktifkan</button>`
+            : `<button class="btn sm" type="button" data-toggle-dept="${dept.id}" data-active="1">Aktifkan</button>`}
+        </div>
+      </td>
+    </tr>`).join("");
+}
+
+function openDepartmentDialog(deptId) {
+  const dept = deptId ? A.departments.find((d) => d.id === deptId) : null;
+  const isEdit = !!dept;
+  openDialog({
+    title: isEdit ? `Edit departemen ${dept.code}` : "Tambah departemen",
+    desc: isEdit
+      ? "Ganti kode akan memperbarui referensi di pengguna dan dokumen terkait."
+      : "Kode dipakai sebagai folder tujuan dokumen baru dan batas akses pegawai.",
+    fields: [
+      { name: "code", label: "Kode", required: true,
+        value: dept ? dept.code : "", placeholder: "FIN" },
+      { name: "name", label: "Nama", required: true,
+        value: dept ? dept.name : "", placeholder: "Finance" },
+      ...(isEdit ? [{ name: "active", label: "Status", type: "select",
+        options: [{ value: "1", label: "Aktif" }, { value: "0", label: "Nonaktif" }],
+        value: dept.active ? "1" : "0" }] : []),
+    ],
+    confirm: isEdit ? "Simpan" : "Tambah",
+    onSubmit: async (values) => {
+      try {
+        if (isEdit) {
+          await api(`api/departments/${deptId}/update`, {
+            method: "POST",
+            body: {
+              code: values.code,
+              name: values.name,
+              active: values.active === "1",
+            },
+          });
+          toast("Departemen diperbarui.", "ok");
+        } else {
+          await api("api/departments", {
+            method: "POST",
+            body: { code: values.code, name: values.name },
+          });
+          toast("Departemen ditambahkan.", "ok");
+        }
+        await load(true);
+      } catch (err) {
+        toast(err.message || "Gagal.", "err");
+        throw err;
+      }
+    },
+  });
 }
 
 function renderDocs() {
@@ -427,6 +530,36 @@ document.getElementById("savePaths").addEventListener("click", savePaths);
 const addUserBtn = document.getElementById("addUserBtn");
 if (addUserBtn) {
   addUserBtn.addEventListener("click", () => openUserDialog());
+}
+
+const addDeptBtn = document.getElementById("addDeptBtn");
+if (addDeptBtn) {
+  addDeptBtn.addEventListener("click", () => openDepartmentDialog());
+}
+const deptRowsEl = document.getElementById("deptRows");
+if (deptRowsEl) {
+  deptRowsEl.addEventListener("click", async (event) => {
+    const editBtn = event.target.closest("[data-edit-dept]");
+    if (editBtn) {
+      openDepartmentDialog(Number(editBtn.getAttribute("data-edit-dept")));
+      return;
+    }
+    const toggleBtn = event.target.closest("[data-toggle-dept]");
+    if (!toggleBtn) return;
+    const dept = A.departments.find((d) => d.id === Number(toggleBtn.getAttribute("data-toggle-dept")));
+    if (!dept) return;
+    const active = toggleBtn.getAttribute("data-active") === "1";
+    try {
+      await api(`api/departments/${dept.id}/update`, {
+        method: "POST",
+        body: { code: dept.code, name: dept.name, active: active },
+      });
+      toast(active ? "Departemen diaktifkan." : "Departemen dinonaktifkan.", "ok");
+      await load(true);
+    } catch (err) {
+      toast(err.message || "Gagal mengubah status.", "err");
+    }
+  });
 }
 const userRowsEl = document.getElementById("userRows");
 if (userRowsEl) {

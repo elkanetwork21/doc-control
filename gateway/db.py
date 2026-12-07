@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
     display_name  TEXT NOT NULL,
     email         TEXT,
     role          TEXT NOT NULL CHECK (role IN ('USER', 'DOC_CONTROL', 'ADMIN')),
+    department    TEXT NOT NULL DEFAULT '',
     active        INTEGER NOT NULL DEFAULT 1,
     password_hash TEXT,
     created_at    TEXT NOT NULL
@@ -100,6 +101,14 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 CREATE INDEX IF NOT EXISTS audit_by_entity ON audit_logs(entity, entity_id);
 
+CREATE TABLE IF NOT EXISTS departments (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    code       TEXT NOT NULL UNIQUE,
+    name       TEXT NOT NULL,
+    active     INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS document_types (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     code        TEXT NOT NULL UNIQUE,
@@ -175,6 +184,12 @@ class Database:
                 pass
             try:
                 conn.execute("ALTER TABLE tokens ADD COLUMN token_plain TEXT")
+            except sqlite3.OperationalError:
+                pass
+            # Migrasi DB lama: user punya departemen untuk membatasi dokumen.
+            try:
+                conn.execute(
+                    "ALTER TABLE users ADD COLUMN department TEXT NOT NULL DEFAULT ''")
             except sqlite3.OperationalError:
                 pass
             conn.execute("""CREATE TABLE IF NOT EXISTS sessions (

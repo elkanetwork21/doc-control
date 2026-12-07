@@ -10,6 +10,7 @@ const D = {
   newDocs: [],
   tokens: [],
   folders: [],
+  departments: [],
   tree: null,
   expanded: new Set([""]),
   token: null,
@@ -20,7 +21,7 @@ const D = {
 
 async function load(quiet) {
   try {
-    const [pending, active, all, audit, newDocs, tokens, folders, tree] = await Promise.all([
+    const [pending, active, all, audit, newDocs, tokens, folders, tree, departments] = await Promise.all([
       api("api/requests?scope=pending"),
       api("api/checkouts?scope=active"),
       api("api/requests?scope=all"),
@@ -29,6 +30,7 @@ async function load(quiet) {
       api("api/tokens?scope=unused"),
       api("api/document-folders"),
       api("api/document-tree"),
+      api("api/departments"),
     ]);
     D.pending = pending.requests || [];
     D.active = active.checkouts || [];
@@ -38,6 +40,7 @@ async function load(quiet) {
     D.tokens = tokens.tokens || [];
     D.folders = folders.folders || [];
     D.tree = tree || null;
+    D.departments = departments.departments || [];
     render();
   } catch (err) {
     if (!quiet) toast("Gagal memuat data: " + err.message, "err");
@@ -254,22 +257,194 @@ function renderTreeNode(node, path) {
     const meta = node.doc_code
       ? `<span class="ft-meta">${esc(node.doc_code)} · ${esc(node.status || "")} · ${fmtSize(node.size)}</span>`
       : `<span class="ft-meta">${fmtSize(node.size)}</span>`;
-    return `<div class="ft-file"><div class="ft-row"><span class="ft-icon">📄</span><span>${esc(node.name)}</span>${meta}</div></div>`;
+    const actions = `<span class="ft-actions">` +
+      `<button class="btn link" type="button" data-open-file="${esc(node.path)}">Buka</button>` +
+      `<button class="btn link" type="button" data-file-rename="${esc(node.path)}">Ganti nama</button>` +
+      `<button class="btn link" type="button" data-file-move="${esc(node.path)}">Pindah</button>` +
+      `</span>`;
+    const fileIcon = `<span class="ft-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path></svg></span>`;
+    return `<div class="ft-file"><div class="ft-row">${fileIcon}<span>${esc(node.name)}</span>${meta}${actions}</div></div>`;
   }
   // folder
   const isRoot = path === "";
   const expanded = D.expanded.has(path);
   const childrenHtml = (node.children || []).map((c) =>
     renderTreeNode(c, path ? path + "/" + c.name : c.name)).join("");
-  const toggle = isRoot ? "" : `<span class="ft-toggle">${expanded ? "▾" : "▸"}</span>`;
-  const icon = expanded || isRoot ? "📂" : "📁";
+  const toggle = isRoot ? "" :
+    `<span class="ft-toggle"><svg class="${expanded ? "is-open" : ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></span>`;
+  const icon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>`;
   const children = (expanded || isRoot)
     ? `<div class="ft-children">${childrenHtml || '<div class="muted small">kosong</div>'}</div>`
     : "";
+  const actions = isRoot ? "" :
+    `<span class="ft-actions"><button class="btn link" type="button" data-folder-rename="${esc(path)}">Ganti nama</button></span>`;
   const header = isRoot
     ? `<div class="ft-folder ft-row"><span class="ft-icon">${icon}</span><span>${esc(node.name)}</span></div>`
-    : `<div class="ft-folder ft-row" data-toggle="${esc(path)}">${toggle}<span class="ft-icon">${icon}</span><span>${esc(node.name)}</span><span class="ft-meta">${(node.children||[]).length} item</span></div>`;
+    : `<div class="ft-folder ft-row" data-toggle="${esc(path)}">${toggle}<span class="ft-icon">${icon}</span><span>${esc(node.name)}</span><span class="ft-meta">${(node.children||[]).length} item</span>${actions}</div>`;
   return `<div class="ft-node" data-path="${esc(path)}">${header}${children}</div>`;
+}
+
+async function openDocFile(path) {
+  const fileName = path.split("/").pop();
+  // Tab dibuka sinkron supaya tidak diblokir popup blocker; isinya diisi
+  // setelah file selesai diambil dengan header Authorization.
+  const popup = window.open("", "_blank");
+  try {
+    const headers = {};
+    if (App.token) headers.Authorization = "Bearer " + App.token;
+    if (App.actor) headers["X-Actor"] = App.actor;
+    const response = await fetch("api/doc-file?path=" + encodeURIComponent(path), {
+      headers: headers,
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      let message = "HTTP " + response.status;
+      try {
+        const data = await response.json();
+        message = data.message || message;
+      } catch (err) { /* bukan JSON */ }
+      throw new Error(message);
+    }
+    const blob = await response.blob();
+    const type = response.headers.get("Content-Type") || "";
+    const inline = type === "application/pdf"
+      || type.startsWith("image/") || type.startsWith("text/");
+    const url = URL.createObjectURL(blob);
+    if (inline && popup) {
+      popup.location = url;
+    } else {
+      if (popup) popup.close();
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+  } catch (err) {
+    if (popup) popup.close();
+    toast("Gagal membuka file: " + (err.message || err), "err");
+  }
+}
+
+function folderOptions(tree) {
+  const options = [{ value: "", label: "/ (root DOC-CONTROL)" }];
+  (function walk(node, depth) {
+    (node.children || []).forEach((child) => {
+      if (child.type !== "folder") return;
+      options.push({
+        value: child.path,
+        label: "— ".repeat(depth) + child.name,
+      });
+      walk(child, depth + 1);
+    });
+  })(tree, 1);
+  return options;
+}
+
+function newFolder() {
+  openDialog({
+    title: "Folder baru",
+    desc: "Folder dibuat di dalam DOC-CONTROL dan langsung muncul di penjelajah.",
+    fields: [
+      { name: "parent", label: "Di dalam folder", type: "select", required: true,
+        options: folderOptions(D.tree || { children: [] }) },
+      { name: "name", label: "Nama folder", required: true,
+        placeholder: "arsip-2026" },
+    ],
+    confirm: "Buat folder",
+    onSubmit: async (values) => {
+      const name = (values.name || "").trim();
+      if (!name) { toast("Nama folder wajib diisi.", "err"); return; }
+      const path = values.parent ? `${values.parent}/${name}` : name;
+      try {
+        await api("api/doc-folders", { method: "POST", body: { path } });
+        D.expanded.add(values.parent || "");
+        toast("Folder dibuat.", "ok");
+        await load(true);
+      } catch (err) {
+        toast(err.message || "Gagal membuat folder.", "err");
+        throw err;
+      }
+    },
+  });
+}
+
+function renameFolder(path) {
+  openDialog({
+    title: "Ganti nama folder",
+    desc: `Folder <span class="mono">${esc(path)}</span>`,
+    fields: [{ name: "new_name", label: "Nama baru", required: true,
+      value: path.split("/").pop() }],
+    confirm: "Simpan",
+    onSubmit: async (values) => {
+      try {
+        const result = await api("api/doc-folders/rename", {
+          method: "POST", body: { path, new_name: values.new_name },
+        });
+        D.expanded.add(result.path);
+        toast("Folder diganti namanya.", "ok");
+        await load(true);
+      } catch (err) {
+        toast(err.message || "Gagal mengganti nama folder.", "err");
+        throw err;
+      }
+    },
+  });
+}
+
+function renameFile(path) {
+  openDialog({
+    title: "Ganti nama file",
+    desc: `File <span class="mono">${esc(path)}</span>`,
+    fields: [{ name: "new_name", label: "Nama file baru", required: true,
+      value: path.split("/").pop() }],
+    confirm: "Simpan",
+    onSubmit: async (values) => {
+      try {
+        await api("api/doc-files/rename", {
+          method: "POST", body: { path, new_name: values.new_name },
+        });
+        toast("Nama file diubah.", "ok");
+        await load(true);
+      } catch (err) {
+        toast(err.message || "Gagal mengganti nama file.", "err");
+        throw err;
+      }
+    },
+  });
+}
+
+function moveFile(path) {
+  const current = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const options = folderOptions(D.tree || { children: [] })
+    .filter((option) => option.value !== current);
+  if (!options.length) {
+    toast("Belum ada folder lain. Buat folder baru dulu.", "err");
+    return;
+  }
+  openDialog({
+    title: "Pindah file",
+    desc: `<span class="mono">${esc(path)}</span>`,
+    fields: [{ name: "target_folder", label: "Folder tujuan", type: "select",
+      required: true, options }],
+    confirm: "Pindah",
+    onSubmit: async (values) => {
+      try {
+        await api("api/doc-files/move", {
+          method: "POST",
+          body: { path, target_folder: values.target_folder },
+        });
+        D.expanded.add(values.target_folder || "");
+        toast("File dipindahkan.", "ok");
+        await load(true);
+      } catch (err) {
+        toast(err.message || "Gagal memindahkan file.", "err");
+        throw err;
+      }
+    },
+  });
 }
 
 function fmtSize(bytes) {
@@ -454,20 +629,18 @@ document.getElementById("newDocQueue").addEventListener("click", async (event) =
     const id = Number(approveBtn.getAttribute("data-approve-new"));
     openDialog({
       title: "Setujui dokumen baru",
-      desc: "Tentukan departemen tujuan. Kode dokumen akan dibuat otomatis.",
+      desc: "Tentukan departemen tujuan. Kode dokumen dan folder mengikuti departemen.",
       fields: [
-        { name: "folder", label: "Folder/departemen (pilih)", type: "select", required: true,
-          options: D.folders.map((f) => ({ value: f, label: f }))
-            .concat([{ value: "__new__", label: "Buat folder baru..." }]) },
-        { name: "new_folder", label: "Nama folder baru (jika buat baru)", placeholder: "OPS" },
+        { name: "department", label: "Departemen tujuan", type: "select", required: true,
+          options: D.departments.map((d) => ({
+            value: d.code, label: `${d.code} — ${d.name}`,
+          })) },
         { name: "doc_code", label: "Kode dokumen (opsional)", placeholder: "DC-OPS-XXXX" },
       ],
       confirm: "Setujui",
       onSubmit: async (values) => {
-        const department = (values.new_folder && values.new_folder.trim())
-          ? values.new_folder.trim()
-          : (values.folder === "__new__" ? "" : values.folder);
-        if (!department) { toast("Nama folder/departemen wajib diisi.", "err"); return; }
+        const department = values.department;
+        if (!department) { toast("Departemen tujuan wajib dipilih.", "err"); return; }
         await api(`api/new-documents/${id}/approve`, {
           method: "POST",
           body: { department: department, doc_code: values.doc_code || undefined },
@@ -501,6 +674,30 @@ document.getElementById("newDocQueue").addEventListener("click", async (event) =
 const docTreeEl = document.getElementById("docTree");
 if (docTreeEl) {
   docTreeEl.addEventListener("click", (event) => {
+    const openFile = event.target.closest("[data-open-file]");
+    if (openFile) {
+      event.preventDefault();
+      openDocFile(openFile.getAttribute("data-open-file"));
+      return;
+    }
+    const folderRename = event.target.closest("[data-folder-rename]");
+    if (folderRename) {
+      event.preventDefault();
+      renameFolder(folderRename.getAttribute("data-folder-rename"));
+      return;
+    }
+    const fileRename = event.target.closest("[data-file-rename]");
+    if (fileRename) {
+      event.preventDefault();
+      renameFile(fileRename.getAttribute("data-file-rename"));
+      return;
+    }
+    const fileMove = event.target.closest("[data-file-move]");
+    if (fileMove) {
+      event.preventDefault();
+      moveFile(fileMove.getAttribute("data-file-move"));
+      return;
+    }
     const folder = event.target.closest("[data-toggle]");
     if (!folder) return;
     const path = folder.getAttribute("data-toggle");
@@ -508,6 +705,10 @@ if (docTreeEl) {
     else D.expanded.add(path);
     renderTree();
   });
+}
+const newFolderBtn = document.getElementById("newFolderBtn");
+if (newFolderBtn) {
+  newFolderBtn.addEventListener("click", newFolder);
 }
 const refreshTreeBtn = document.getElementById("refreshTreeBtn");
 if (refreshTreeBtn) {

@@ -27,7 +27,17 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
 - Buka file kerja **sekali klik** lewat protocol handler `editgw://`: UI
   menampilkan path SMB lengkap dan tombol **Buka file** yang langsung membuka
   Word/Excel dari share (dipasang sekali per PC, tanpa admin).
-- Skrip demo + 19 test end-to-end.
+- Isolasi departemen: pegawai hanya melihat dan bisa mengajukan edit untuk
+  dokumen departemennya sendiri; Dokumen Control dan IT lintas departemen.
+- Kelola departemen dari halaman IT: buat, ubah nama/kode, aktif/nonaktif.
+  Mengganti kode otomatis memperbarui referensi pengguna, dokumen, dan riwayat
+  upload.
+- Ganti password sendiri dari halaman pegawai; admin wajib mengisi password
+  dan departemen saat menambah pengguna.
+- Penjelajah dokumen untuk Dokumen Control: buka file (PDF/gambar tampil di
+  tab, Office diunduh), buat folder, ganti nama folder/file, dan pindah file
+  antar folder. Path dokumen di database ikut diperbarui.
+- Skrip demo + 24 test end-to-end.
 
 ## Coba cepat
 
@@ -45,7 +55,7 @@ Halaman:
 |---|---|---|
 | `/` | semua | pemilih peran + status gateway |
 | `/user` | USER | dokumen, minta edit, redeem token, sesi aktif, riwayat |
-| `/doc-control` | DOC_CONTROL | antrean approve/reject, token, monitor sesi, audit |
+| `/doc-control` | DOC_CONTROL | antrean approve/reject, token, monitor sesi, penjelajah + kelola file, audit |
 | `/administrator` | ADMIN | health, pengguna, semua transaksi, audit + ekspor CSV |
 
 Catatan akses:
@@ -62,7 +72,7 @@ Aktor demo (dropdown di kanan atas, hanya berisi user dengan role halaman itu):
 
 | username | role | halaman | bisa apa |
 |---|---|---|---|
-| `budi`, `sari` | USER | `/user` | minta akses, redeem, submit/cancel |
+| `budi` (FIN), `sari` (OPS) | USER | `/user` | minta akses, redeem, submit/cancel — hanya dokumen departemennya |
 | `dewi` | DOC_CONTROL | `/doc-control` | approve/reject, cabut sesi, audit |
 | `it` | ADMIN | `/administrator` | health, semua transaksi, expire sweep, ekspor audit |
 
@@ -100,8 +110,12 @@ Yang diuji: happy path, token sekali pakai, token bukan milik pemohon,
 approve hanya oleh doc control, permintaan duplikat, satu checkout per dokumen,
 konflik saat dokumen berubah di sisi NAS, submit setelah kedaluwarsa,
 expiry manual, **redeem bersamaan (harus tepat satu pemenang)**, submit oleh
-bukan pemilik, aktor tak dikenal, serta halaman per peran + aset statis
-(termasuk penolakan path traversal).
+bukan pemilik, aktor tak dikenal, **isolasi dokumen per departemen** (termasuk
+submit sesi lama setelah departemen berubah), **ganti password sendiri**, serta
+pembuatan pengguna oleh admin (password & departemen wajib), **CRUD departemen
++ cascade kode**, **operasi penjelajah file** (buat/rename folder, pindah/rename
+file, sinkronisasi path DB, blokir dokumen yang sedang diedit, buka file dengan
+role check dan penolakan traversal), halaman per peran, dan aset statis.
 
 ## Alur state
 
@@ -125,6 +139,11 @@ transaksi DB di-rollback, jadi user bisa mencoba lagi selama token berlaku.
 Semua butuh header `X-Actor: <username>` (kecuali `/api/health`, `/api/users`,
 dan endpoint helper `/api/client/*`).
 
+`/api/documents` otomatis difilter per departemen: role `USER` hanya melihat
+dokumen dengan `department` miliknya, sedangkan `DOC_CONTROL` dan `ADMIN`
+melihat semua. Pembatasan yang sama diperiksa saat membuat permintaan, redeem
+token, dan submit — jadi bukan hanya filter tampilan.
+
 | Method | Path | Role | Fungsi |
 |---|---|---|---|
 | GET | `/api/health` | - | health check |
@@ -133,7 +152,16 @@ dan endpoint helper `/api/client/*`).
 | GET | `/api/client/setup.cmd` | - | installer 1 file (`Pasang-EditGateway.cmd`), path WORK-AREA sudah di dalamnya |
 | GET | `/api/client/package` | - | zip helper `editgw://` (+ petunjuk pasang), versi manual |
 | GET | `/api/users` | - | daftar aktor demo (UI) |
-| GET | `/api/documents?q=` | user | daftar dokumen + status + hash |
+| POST | `/api/me/password` | user | `{current_password, new_password}` — ganti password sendiri |
+| GET | `/api/documents?q=` | user | daftar dokumen + status + hash (difilter per departemen untuk USER) |
+| GET | `/api/departments?include_inactive=1` | user | daftar departemen |
+| POST | `/api/departments` | ADMIN | `{code, name}` |
+| POST | `/api/departments/:id/update` | ADMIN | `{code?, name?, active?}` — ganti kode ikut cascade |
+| GET | `/api/doc-file?path=` | DC/ADMIN | buka/unduh file otoritatif di DOC-CONTROL |
+| POST | `/api/doc-folders` | DC/ADMIN | `{path}` — buat folder |
+| POST | `/api/doc-folders/rename` | DC/ADMIN | `{path, new_name}` |
+| POST | `/api/doc-files/move` | DC/ADMIN | `{path, target_folder}` |
+| POST | `/api/doc-files/rename` | DC/ADMIN | `{path, new_name}` |
 | POST | `/api/requests` | user | `{doc_code, reason, duration_hours}` |
 | GET | `/api/requests?scope=mine\|pending\|all` | user / DC | daftar permintaan |
 | POST | `/api/requests/:id/approve` | DC/ADMIN | `{token_ttl_hours?}` → token plaintext |
@@ -377,7 +405,7 @@ sebagai UID yang punya ACL RW hanya di kedua share itu.
 
 ## Catatan pengujian di mesin ini
 
-- `python3 -m unittest discover -s tests -v` → **19 test lulus**.
+- `python3 -m unittest discover -s tests -v` → **24 test lulus**.
 - `demo.py` dijalankan ke server `python3 run.py` (port 8099) dan ke container
   (port 8098): token terbit, copy-out, submit, hash berubah, audit tercatat.
 - `docker build` sukses; container dijalankan dengan `--network host` karena

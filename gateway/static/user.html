@@ -72,6 +72,13 @@
         </svg>
         Riwayat
       </a>
+      <a href="#akun" data-view="akun" class="sidebar-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="8" r="4"></circle>
+          <path d="M4 21a8 8 0 0 1 16 0"></path>
+        </svg>
+        Akun
+      </a>
     </nav>
     <div class="sidebar-foot">
       <b>NAS tetap read-only</b>
@@ -95,7 +102,7 @@
     <section class="card" data-view="dokumen">
       <div class="card-head">
         <h2>Dokumen</h2>
-        <span class="hint">read-only untuk pegawai</span>
+        <span class="hint" id="docScopeHint">read-only untuk pegawai</span>
         <span class="spacer"></span>
         <input id="docSearch" class="max-w-[240px]" type="search" placeholder="Cari kode, judul, divisi…" aria-label="Cari dokumen">
       </div>
@@ -214,6 +221,51 @@
       </div>
       <div id="requestHistory"></div>
     </section>
+
+    <div class="grid-2" data-view="akun">
+      <section class="card">
+        <div class="card-head">
+          <h2>Profil saya</h2>
+          <span class="hint">sesuai akun login</span>
+        </div>
+        <dl class="dl">
+          <dt>Username</dt><dd class="mono" id="accUsername">—</dd>
+          <dt>Nama</dt><dd id="accName">—</dd>
+          <dt>Departemen</dt><dd id="accDepartment">—</dd>
+          <dt>Peran</dt><dd id="accRole">—</dd>
+          <dt>Akses dokumen</dt><dd id="accScope">—</dd>
+        </dl>
+        <p class="callout mt-4 small">
+          Anda hanya bisa melihat dan mengajukan edit untuk dokumen departemen Anda sendiri.
+          Butuh akses departemen lain? Minta IT mengubah departemen akun lewat halaman Administrator.
+        </p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Ganti password</h2>
+          <span class="hint">minimal 6 karakter</span>
+        </div>
+        <form id="passwordForm" class="grid gap-3" novalidate>
+          <label class="field mb-0" for="pwdCurrent">
+            <span>Password saat ini</span>
+            <input id="pwdCurrent" type="password" autocomplete="current-password" required>
+          </label>
+          <label class="field mb-0" for="pwdNew">
+            <span>Password baru</span>
+            <input id="pwdNew" type="password" autocomplete="new-password" minlength="6" required>
+          </label>
+          <label class="field mb-0" for="pwdConfirm">
+            <span>Ulangi password baru</span>
+            <input id="pwdConfirm" type="password" autocomplete="new-password" minlength="6" required>
+          </label>
+          <div class="row-between">
+            <span class="muted small" id="pwdStatus">Belum ada perubahan.</span>
+            <button class="btn primary" type="submit" id="pwdSubmit">Simpan password</button>
+          </div>
+        </form>
+      </section>
+    </div>
 
     <footer class="foot">
       <span class="foot-brand">EditGateway · POC</span>

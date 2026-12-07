@@ -18,6 +18,9 @@ from .errors import ApiError, StorageError
 TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # tanpa I, O, 0, 1
 MAX_DURATION_HOURS = 168.0
 MAX_REASON_LEN = 500
+MIN_PASSWORD_LEN = 6
+DEPARTMENT_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{1,19}$")
+DOC_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$")
 
 # Path share NAS: UNC \\NAS\SHARE[\sub] atau drive W:[\sub].
 SETTINGS_KEYS = ("doc_smb_base", "work_smb_base")
@@ -60,6 +63,12 @@ def _verify_password(password, stored):
     return hashlib.sha256((salt + ":" + (password or "")).encode()).hexdigest() == h
 
 
+def _check_password(password):
+    if not password or len(str(password)) < MIN_PASSWORD_LEN:
+        raise ApiError(400, "invalid_password",
+                       f"Password minimal {MIN_PASSWORD_LEN} karakter.")
+
+
 class Gateway:
     def __init__(self, db, storage, token_ttl_hours=24.0, now=None):
         self.db = db
@@ -85,6 +94,54 @@ class Gateway:
         if actor["role"] not in roles:
             raise ApiError(403, "forbidden",
                            f"Aksi ini hanya untuk role: {', '.join(roles)}.")
+
+    @staticmethod
+    def _department_of(row):
+        return (row["department"] or "").strip().upper()
+
+    @staticmethod
+    def _department_payload(row):
+        return {
+            "id": row["id"],
+            "code": row["code"],
+            "name": row["name"],
+            "active": bool(row["active"]),
+            "created_at": row["created_at"],
+        }
+
+    @staticmethod
+    def _normalize_department_code(code):
+        text = (code or "").strip().upper()
+        if not DEPARTMENT_CODE_RE.match(text):
+            raise ApiError(
+                400, "invalid_department_code",
+                "Kode departemen 2-20 karakter: huruf, angka, garis bawah, strip.")
+        return text
+
+    def _require_department(self, code):
+        """Pastikan kode departemen ada dan aktif (dipakai user & dokumen)."""
+        code = (code or "").strip().upper()
+        if not code:
+            raise ApiError(400, "invalid_department", "Departemen wajib diisi.")
+        row = self.db.conn().execute(
+            "SELECT * FROM departments WHERE code = ? AND active = 1", (code,)).fetchone()
+        if row is None:
+            raise ApiError(400, "invalid_department",
+                           f"Departemen {code} tidak terdaftar atau nonaktif.")
+        return row
+
+    def _need_department(self, actor, doc):
+        """Pegawai hanya boleh menyentuh dokumen departemennya sendiri.
+
+        Dokumen Control dan IT sengaja tidak dibatasi supaya tetap bisa
+        meninjau dan memantau semua departemen.
+        """
+        if actor["role"] != "USER":
+            return
+        own = self._department_of(actor)
+        if not own or own != self._department_of(doc):
+            raise ApiError(403, "forbidden",
+                           "Dokumen ini bukan milik departemen Anda.")
 
     def _audit(self, conn, actor, action, entity, entity_id, meta=None):
         conn.execute(
@@ -121,7 +178,7 @@ class Gateway:
     def _checkout(conn, checkout_id):
         row = conn.execute(
             "SELECT c.*, d.doc_code, d.title, d.nas_path, d.status AS doc_status,"
-            " d.current_hash AS doc_hash"
+            " d.current_hash AS doc_hash, d.department AS department"
             " FROM checkouts c JOIN documents d ON d.id = c.document_id"
             " WHERE c.id = ?", (checkout_id,)).fetchone()
         if row is None:
@@ -352,9 +409,7 @@ class Gateway:
             raise ApiError(404, "not_found", "Permintaan dokumen baru tidak ditemukan.")
         if row["status"] != "PENDING":
             raise ApiError(409, "invalid_state", "Permintaan sudah diproses.")
-        department = (department or "").strip()
-        if not department:
-            raise ApiError(400, "invalid_input", "Departemen wajib diisi.")
+        department = self._require_department(department)["code"]
         # generate doc_code
         if not doc_code:
             doc_code = self._generate_doc_code(department)
@@ -561,6 +616,145 @@ class Gateway:
         return {"name": root.name or "DOC-CONTROL", "type": "folder",
                 "path": "", "children": scan(root, "")}
 
+    # ------------------------------------------------- penjelajah dokumen
+    @staticmethod
+    def _clean_doc_path(path):
+        text = (path or "").strip().replace("\\", "/").strip("/")
+        parts = [part for part in text.split("/") if part]
+        if any(part in (".", "..") for part in parts):
+            raise ApiError(400, "invalid_path", "Path tidak valid.")
+        return "/".join(parts)
+
+    @staticmethod
+    def _doc_name(name, label="Nama"):
+        text = (name or "").strip()
+        if not DOC_NAME_RE.match(text):
+            raise ApiError(
+                400, "invalid_name",
+                f"{label} hanya boleh huruf, angka, spasi, titik, garis bawah, "
+                "strip (maksimal 80 karakter).")
+        return text
+
+    def _doc_actor(self, actor_name):
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        return actor
+
+    def doc_file(self, actor_name, path):
+        """File otoritatif untuk dibuka Dokumen Control di browser/Word."""
+        self._doc_actor(actor_name)
+        relative = self._clean_doc_path(path)
+        if not relative:
+            raise ApiError(400, "invalid_path", "Path file wajib diisi.")
+        try:
+            return self.storage.source_path(relative)
+        except StorageError:
+            raise ApiError(404, "not_found", "File tidak ditemukan di DOC-CONTROL.")
+
+    def create_doc_folder(self, actor_name, path):
+        actor = self._doc_actor(actor_name)
+        relative = self._clean_doc_path(path)
+        if not relative:
+            raise ApiError(400, "invalid_path", "Nama folder wajib diisi.")
+        for part in relative.split("/"):
+            self._doc_name(part, "Nama folder")
+        try:
+            self.storage.create_doc_folder(relative)
+        except StorageError as exc:
+            raise ApiError(409, "file_operation_failed", str(exc))
+        self._audit(self.db.conn(), actor["username"], "docfolder.created",
+                    "document_folder", relative, {"path": relative})
+        return {"path": relative}
+
+    def rename_doc_folder(self, actor_name, path, new_name):
+        actor = self._doc_actor(actor_name)
+        relative = self._clean_doc_path(path)
+        if not relative:
+            raise ApiError(400, "invalid_path", "Folder wajib dipilih.")
+        clean_name = self._doc_name(new_name, "Nama folder baru")
+        parent = relative.rsplit("/", 1)[0] if "/" in relative else ""
+        new_relative = f"{parent}/{clean_name}" if parent else clean_name
+        if new_relative == relative:
+            raise ApiError(400, "invalid_name", "Nama folder tidak berubah.")
+
+        rows = self.db.conn().execute(
+            "SELECT id, status, nas_path FROM documents WHERE nas_path LIKE ?",
+            (relative + "/%",)).fetchall()
+        if any(row["status"] == "CHECKED_OUT" for row in rows):
+            raise ApiError(409, "document_locked",
+                           "Folder berisi dokumen yang sedang diedit.")
+        try:
+            self.storage.rename_doc_folder(relative, clean_name)
+        except StorageError as exc:
+            raise ApiError(409, "file_operation_failed", str(exc))
+
+        with self.db.write() as conn:
+            for row in rows:
+                suffix = row["nas_path"][len(relative):]
+                conn.execute("UPDATE documents SET nas_path = ? WHERE id = ?",
+                             (new_relative + suffix, row["id"]))
+            self._audit(conn, actor["username"], "docfolder.renamed",
+                        "document_folder", relative,
+                        {"from": relative, "to": new_relative,
+                         "documents": len(rows)})
+        return {"path": new_relative, "documents": len(rows)}
+
+    def _tracked_document(self, relative, lock_check=True):
+        row = self.db.conn().execute(
+            "SELECT * FROM documents WHERE nas_path = ?", (relative,)).fetchone()
+        if row is not None and lock_check and row["status"] == "CHECKED_OUT":
+            raise ApiError(409, "document_locked",
+                           "Dokumen sedang diedit. Tunggu submit atau cabut sesinya.")
+        return row
+
+    def move_doc_file(self, actor_name, path, target_folder):
+        actor = self._doc_actor(actor_name)
+        relative = self._clean_doc_path(path)
+        if not relative:
+            raise ApiError(400, "invalid_path", "File wajib dipilih.")
+        folder = self._clean_doc_path(target_folder)
+        for part in folder.split("/") if folder else []:
+            self._doc_name(part, "Nama folder tujuan")
+        document = self._tracked_document(relative)
+        try:
+            target = self.storage.move_doc_file(relative, folder)
+        except StorageError as exc:
+            raise ApiError(409, "file_operation_failed", str(exc))
+        new_relative = target.relative_to(self.storage.doc_root).as_posix()
+        if document is not None:
+            self.db.conn().execute(
+                "UPDATE documents SET nas_path = ? WHERE id = ?",
+                (new_relative, document["id"]))
+            self.db.conn().commit()
+        self._audit(self.db.conn(), actor["username"], "docfile.moved",
+                    "document_file", relative,
+                    {"from": relative, "to": new_relative,
+                     "doc_code": document["doc_code"] if document is not None else None})
+        return {"path": new_relative}
+
+    def rename_doc_file(self, actor_name, path, new_name):
+        actor = self._doc_actor(actor_name)
+        relative = self._clean_doc_path(path)
+        if not relative:
+            raise ApiError(400, "invalid_path", "File wajib dipilih.")
+        clean_name = self._doc_name(new_name, "Nama file baru")
+        document = self._tracked_document(relative)
+        try:
+            target = self.storage.rename_doc_file(relative, clean_name)
+        except StorageError as exc:
+            raise ApiError(409, "file_operation_failed", str(exc))
+        new_relative = target.relative_to(self.storage.doc_root).as_posix()
+        if document is not None:
+            self.db.conn().execute(
+                "UPDATE documents SET nas_path = ? WHERE id = ?",
+                (new_relative, document["id"]))
+            self.db.conn().commit()
+        self._audit(self.db.conn(), actor["username"], "docfile.renamed",
+                    "document_file", relative,
+                    {"from": relative, "to": new_relative,
+                     "doc_code": document["doc_code"] if document is not None else None})
+        return {"path": new_relative}
+
     # --------------------------------------------------------------- auth
     def session_user(self, token):
         if not token:
@@ -615,52 +809,157 @@ class Gateway:
             actor = None
         if actor is not None and actor["role"] == "ADMIN":
             rows = self.db.conn().execute(
-                "SELECT username, display_name, email, role, active, created_at"
+                "SELECT username, display_name, email, role, department, active, created_at"
                 " FROM users ORDER BY username").fetchall()
             return [dict(row) for row in rows]
         rows = self.db.conn().execute(
-            "SELECT username, display_name, role FROM users WHERE active = 1"
+            "SELECT username, display_name, role, department FROM users WHERE active = 1"
             " ORDER BY username").fetchall()
         return [dict(row) for row in rows]
 
+    # ----------------------------------------------------------- departemen
+    def list_departments(self, actor_name, include_inactive=False):
+        self._actor(actor_name)
+        sql = "SELECT * FROM departments"
+        if not include_inactive:
+            sql += " WHERE active = 1"
+        sql += " ORDER BY code"
+        return [self._department_payload(row)
+                for row in self.db.conn().execute(sql).fetchall()]
+
+    def create_department(self, actor_name, code, name):
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        code = self._normalize_department_code(code)
+        name = (name or "").strip()
+        if not name:
+            raise ApiError(400, "invalid_input", "Nama departemen wajib diisi.")
+        if len(name) > 80:
+            raise ApiError(400, "invalid_input", "Nama departemen maksimal 80 karakter.")
+        if self.db.conn().execute(
+                "SELECT 1 FROM departments WHERE code = ?", (code,)).fetchone():
+            raise ApiError(409, "duplicate_department", "Kode departemen sudah ada.")
+        now = clock.iso(self.now())
+        cursor = self.db.conn().execute(
+            "INSERT INTO departments (code, name, active, created_at)"
+            " VALUES (?, ?, 1, ?)", (code, name, now))
+        self.db.conn().commit()
+        dept_id = cursor.lastrowid
+        self._audit(self.db.conn(), actor["username"], "department.created",
+                    "department", str(dept_id), {"code": code, "name": name})
+        row = self.db.conn().execute(
+            "SELECT * FROM departments WHERE id = ?", (dept_id,)).fetchone()
+        return self._department_payload(row)
+
+    def update_department(self, actor_name, dept_id, code=None, name=None,
+                          active=None):
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        row = self.db.conn().execute(
+            "SELECT * FROM departments WHERE id = ?", (dept_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Departemen tidak ditemukan.")
+        new_code = (self._normalize_department_code(code)
+                    if code is not None else row["code"])
+        new_name = ((name or "").strip() if name is not None else row["name"])
+        if not new_name:
+            raise ApiError(400, "invalid_input", "Nama departemen wajib diisi.")
+        new_active = 1 if (active if active is not None else row["active"]) else 0
+
+        if new_code != row["code"]:
+            duplicate = self.db.conn().execute(
+                "SELECT 1 FROM departments WHERE code = ? AND id != ?",
+                (new_code, dept_id)).fetchone()
+            if duplicate:
+                raise ApiError(409, "duplicate_department", "Kode departemen sudah ada.")
+
+        if not new_active:
+            in_use = self.db.conn().execute(
+                "SELECT (SELECT COUNT(*) FROM users WHERE department = ?)"
+                " + (SELECT COUNT(*) FROM documents WHERE department = ?) AS n",
+                (row["code"], row["code"])).fetchone()["n"]
+            if in_use:
+                raise ApiError(
+                    409, "department_in_use",
+                    "Departemen masih dipakai pengguna atau dokumen. "
+                    "Pindahkan dulu sebelum dinonaktifkan.")
+
+        with self.db.write() as conn:
+            conn.execute(
+                "UPDATE departments SET code = ?, name = ?, active = ? WHERE id = ?",
+                (new_code, new_name, new_active, dept_id))
+            if new_code != row["code"]:
+                # Ganti kode = ganti referensi di pengguna, dokumen, dan riwayat upload.
+                conn.execute("UPDATE users SET department = ? WHERE department = ?",
+                             (new_code, row["code"]))
+                conn.execute("UPDATE documents SET department = ? WHERE department = ?",
+                             (new_code, row["code"]))
+                conn.execute(
+                    "UPDATE new_document_requests SET department = ? WHERE department = ?",
+                    (new_code, row["code"]))
+            self._audit(conn, actor["username"], "department.updated",
+                        "department", str(dept_id),
+                        {"code": new_code, "name": new_name,
+                         "active": bool(new_active), "old_code": row["code"]})
+        updated = self.db.conn().execute(
+            "SELECT * FROM departments WHERE id = ?", (dept_id,)).fetchone()
+        return self._department_payload(updated)
+
     def create_user(self, actor_name, username, display_name, email=None, role="USER",
-                    password=None):
+                    password=None, department=None):
         actor = self._actor(actor_name)
         self._need(actor, "ADMIN")
         username = (username or "").strip()
         display_name = (display_name or "").strip()
         if not username or not display_name:
-            raise ValueError("username dan nama wajib diisi.")
+            raise ApiError(400, "invalid_input", "Username dan nama wajib diisi.")
         if role not in ("USER", "DOC_CONTROL", "ADMIN"):
-            raise ValueError("Peran tidak valid.")
+            raise ApiError(400, "invalid_role", "Peran tidak valid.")
+        department = (department or "").strip().upper()
+        if role == "USER":
+            department = self._require_department(department)["code"]
+        else:
+            department = ""  # Dokumen Control/IT melihat semua departemen.
+        if not password:
+            raise ApiError(400, "invalid_password", "Password wajib diisi.")
+        _check_password(password)
         if self.db.conn().execute(
                 "SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
-            raise ValueError("Username sudah dipakai.")
+            raise ApiError(409, "duplicate_user", "Username sudah dipakai.")
         now = clock.iso(self.now())
-        pwd_hash = _hash_password(password if password else "password123")
+        pwd_hash = _hash_password(password)
         self.db.conn().execute(
-            "INSERT INTO users (username, display_name, email, role, active, password_hash, created_at)"
-            " VALUES (?,?,?,?,1,?,?)",
-            (username, display_name, email, role, pwd_hash, now))
+            "INSERT INTO users (username, display_name, email, role, department,"
+            " active, password_hash, created_at) VALUES (?,?,?,?,?,1,?,?)",
+            (username, display_name, email, role, department, pwd_hash, now))
         self.db.conn().commit()
         self._audit(self.db.conn(), actor["username"], "USER_CREATE", "user", username,
-                    {"role": role})
+                    {"role": role, "department": department})
         return self._user_payload(username)
 
     def update_user(self, actor_name, username, display_name=None, email=None,
-                    role=None, active=None, password=None):
+                    role=None, active=None, password=None, department=None):
         actor = self._actor(actor_name)
         self._need(actor, "ADMIN")
         row = self.db.conn().execute(
             "SELECT * FROM users WHERE username = ?", (username,)).fetchone()
         if row is None:
-            raise ValueError("Pengguna tidak ditemukan.")
+            raise ApiError(404, "not_found", "Pengguna tidak ditemukan.")
         if display_name is not None:
             display_name = display_name.strip()
             if not display_name:
-                raise ValueError("Nama wajib diisi.")
+                raise ApiError(400, "invalid_input", "Nama wajib diisi.")
         if role is not None and role not in ("USER", "DOC_CONTROL", "ADMIN"):
-            raise ValueError("Peran tidak valid.")
+            raise ApiError(400, "invalid_role", "Peran tidak valid.")
+        if password:
+            _check_password(password)
+        new_role = role if role is not None else row["role"]
+        new_department = (department.strip().upper() if department is not None
+                          else (row["department"] or ""))
+        if new_role == "USER":
+            new_department = self._require_department(new_department)["code"]
+        else:
+            new_department = ""
         fields = []
         args = []
         if display_name is not None:
@@ -669,6 +968,8 @@ class Gateway:
             fields.append("email = ?"); args.append(email)
         if role is not None:
             fields.append("role = ?"); args.append(role)
+        if department is not None or new_department != (row["department"] or ""):
+            fields.append("department = ?"); args.append(new_department)
         if active is not None:
             fields.append("active = ?"); args.append(1 if active else 0)
         if password:
@@ -681,40 +982,74 @@ class Gateway:
             args)
         self.db.conn().commit()
         self._audit(self.db.conn(), actor["username"], "USER_UPDATE", "user", username,
-                    {"role": role, "active": active})
+                    {"role": role, "active": active,
+                     "department": new_department,
+                     "password_changed": bool(password)})
         return self._user_payload(username)
 
     def delete_user(self, actor_name, username):
         actor = self._actor(actor_name)
         self._need(actor, "ADMIN")
         if username == actor["username"]:
-            raise ValueError("Tidak bisa menghapus akun sendiri.")
+            raise ApiError(400, "invalid_input", "Tidak bisa menghapus akun sendiri.")
         row = self.db.conn().execute(
             "SELECT 1 FROM users WHERE username = ?", (username,)).fetchone()
         if row is None:
-            raise ValueError("Pengguna tidak ditemukan.")
+            raise ApiError(404, "not_found", "Pengguna tidak ditemukan.")
         try:
             self.db.conn().execute("DELETE FROM users WHERE username = ?", (username,))
             self.db.conn().commit()
-        except Exception as e:
-            raise ValueError("Pengguna tidak bisa dihapus (masih dipakai di transaksi). Nonaktifkan saja.")
+        except Exception:
+            raise ApiError(409, "user_in_use",
+                           "Pengguna tidak bisa dihapus (masih dipakai di transaksi). "
+                           "Nonaktifkan saja.")
         self._audit(self.db.conn(), actor["username"], "USER_DELETE", "user", username, {})
         return {"username": username, "deleted": True}
 
+    def change_password(self, actor_name, current_password, new_password):
+        """Ganti password akun sendiri (tanpa perlu role ADMIN)."""
+        actor = self._actor(actor_name)
+        if not _verify_password(current_password, actor["password_hash"]):
+            raise ApiError(401, "invalid_credentials", "Password saat ini salah.")
+        if not new_password:
+            raise ApiError(400, "invalid_password", "Password baru wajib diisi.")
+        _check_password(new_password)
+        if current_password == new_password:
+            raise ApiError(400, "invalid_password",
+                           "Password baru harus berbeda dari password lama.")
+        self.db.conn().execute(
+            "UPDATE users SET password_hash = ? WHERE username = ?",
+            (_hash_password(new_password), actor["username"]))
+        self.db.conn().commit()
+        self._audit(self.db.conn(), actor["username"], "user.password_changed",
+                    "user", actor["username"], {})
+        return {"ok": True}
+
     def _user_payload(self, username):
         row = self.db.conn().execute(
-            "SELECT username, display_name, email, role, active, created_at"
+            "SELECT username, display_name, email, role, department, active, created_at"
             " FROM users WHERE username = ?", (username,)).fetchone()
         return dict(row) if row is not None else None
 
     def list_documents(self, actor_name, query=None):
-        self._actor(actor_name)
-        sql = "SELECT * FROM documents"
+        actor = self._actor(actor_name)
+        conditions = []
         args = []
+        if actor["role"] == "USER":
+            # Hanya dokumen departemennya sendiri; user tanpa departemen
+            # tidak melihat dokumen apa pun (deny by default).
+            own = self._department_of(actor)
+            if not own:
+                return []
+            conditions.append("department = ?")
+            args.append(own)
         if query:
-            sql += " WHERE doc_code LIKE ? OR title LIKE ? OR department LIKE ?"
+            conditions.append("(doc_code LIKE ? OR title LIKE ? OR department LIKE ?)")
             like = f"%{query}%"
-            args = [like, like, like]
+            args.extend([like, like, like])
+        sql = "SELECT * FROM documents"
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
         sql += " ORDER BY doc_code"
         rows = self.db.conn().execute(sql, args).fetchall()
         result = []
@@ -879,6 +1214,7 @@ class Gateway:
         now_iso = clock.iso(self.now())
         with self.db.write() as conn:
             doc = self._document(conn, doc_code=doc_code)
+            self._need_department(actor, doc)
             duplicate = conn.execute(
                 "SELECT id FROM requests WHERE document_id = ? AND requester = ?"
                 " AND status IN ('PENDING', 'APPROVED')",
@@ -986,6 +1322,7 @@ class Gateway:
                                "Dokumen sedang di-checkout oleh user lain.")
 
             doc = self._document(conn, doc_id=request["document_id"])
+            self._need_department(actor, doc)
             ticket = "TK-" + secrets.token_hex(4).upper()
             try:
                 work_path, base_hash = self.storage.copy_out(
@@ -1039,6 +1376,9 @@ class Gateway:
             checkout = self._checkout(conn, checkout_id)
             if checkout["username"] != actor["username"]:
                 raise ApiError(403, "forbidden", "Checkout ini bukan milik Anda.")
+            # Sesi lama tetap diperiksa: kalau departemen user sudah berubah,
+            # hasil edit tidak boleh ditulis balik ke dokumen departemen lain.
+            self._need_department(actor, checkout)
             if checkout["status"] != "ACTIVE":
                 raise ApiError(409, "invalid_state",
                                f"Checkout berstatus {checkout['status']}.")

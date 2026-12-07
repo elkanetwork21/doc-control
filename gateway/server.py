@@ -7,6 +7,7 @@ yang berubah.
 import base64
 import io
 import json
+import mimetypes
 import re
 import sys
 import traceback
@@ -51,12 +52,14 @@ CONTENT_TYPES = {
 
 
 class DownloadResponse:
-    """Hasil handler yang dikirim sebagai unduhan biner."""
+    """Hasil handler yang dikirim sebagai file biner."""
 
-    def __init__(self, filename, data, content_type="application/octet-stream"):
+    def __init__(self, filename, data, content_type="application/octet-stream",
+                 disposition="attachment"):
         self.filename = filename
         self.data = bytes(data)
         self.content_type = content_type
+        self.disposition = disposition
 
 
 INSTALL_GUIDE = r"""Gateway Edit Dokumen - helper buka file (editgw://)
@@ -250,7 +253,8 @@ class Api:
     def create_user(self, actor, body, params):
         return self.gateway.create_user(
             actor, body.get("username"), body.get("display_name"),
-            body.get("email"), body.get("role", "USER"), body.get("password"))
+            body.get("email"), body.get("role", "USER"), body.get("password"),
+            body.get("department"))
 
     @route("POST", r"^/api/login$")
     def login(self, actor, body, params):
@@ -259,6 +263,11 @@ class Api:
     @route("POST", r"^/api/logout$")
     def logout(self, actor, body, params):
         return self.gateway.logout((body or {}).get("token"))
+
+    @route("POST", r"^/api/me/password$")
+    def change_password(self, actor, body, params):
+        return self.gateway.change_password(
+            actor, body.get("current_password"), body.get("new_password"))
 
     @route("GET", r"^/api/me$")
     def me(self, actor, body, params):
@@ -271,7 +280,7 @@ class Api:
         return self.gateway.update_user(
             actor, username, body.get("display_name"),
             body.get("email"), body.get("role"), body.get("active"),
-            body.get("password"))
+            body.get("password"), body.get("department"))
 
     @route("GET", r"^/api/db/tables$")
     def db_tables(self, actor, body, params):
@@ -396,6 +405,57 @@ class Api:
     def document_folders(self, actor, body, params):
         return {"folders": self.gateway.list_doc_folders(actor)}
 
+    @route("GET", r"^/api/doc-file$")
+    def doc_file(self, actor, body, params):
+        path = (params.get("path") or [""])[0]
+        absolute = self.gateway.doc_file(actor, path)
+        content_type = (mimetypes.guess_type(absolute.name)[0]
+                        or "application/octet-stream")
+        inline = (content_type == "application/pdf"
+                  or content_type.startswith("image/")
+                  or content_type.startswith("text/"))
+        try:
+            data = absolute.read_bytes()
+        except OSError:
+            raise ApiError(404, "not_found", "File tidak bisa dibaca.")
+        return DownloadResponse(absolute.name, data, content_type,
+                                "inline" if inline else "attachment")
+
+    @route("POST", r"^/api/doc-folders$")
+    def create_doc_folder(self, actor, body, params):
+        return self.gateway.create_doc_folder(actor, body.get("path"))
+
+    @route("POST", r"^/api/doc-folders/rename$")
+    def rename_doc_folder(self, actor, body, params):
+        return self.gateway.rename_doc_folder(
+            actor, body.get("path"), body.get("new_name"))
+
+    @route("POST", r"^/api/doc-files/move$")
+    def move_doc_file(self, actor, body, params):
+        return self.gateway.move_doc_file(
+            actor, body.get("path"), body.get("target_folder"))
+
+    @route("POST", r"^/api/doc-files/rename$")
+    def rename_doc_file(self, actor, body, params):
+        return self.gateway.rename_doc_file(
+            actor, body.get("path"), body.get("new_name"))
+
+    @route("GET", r"^/api/departments$")
+    def departments(self, actor, body, params):
+        include = (params.get("include_inactive") or ["0"])[0] == "1"
+        return {"departments": self.gateway.list_departments(actor, include)}
+
+    @route("POST", r"^/api/departments$")
+    def create_department(self, actor, body, params):
+        return self.gateway.create_department(
+            actor, body.get("code"), body.get("name"))
+
+    @route("POST", r"^/api/departments/(?P<dept_id>\d+)/update$")
+    def update_department(self, actor, body, params, dept_id):
+        return self.gateway.update_department(
+            actor, int(dept_id), body.get("code"), body.get("name"),
+            body.get("active"))
+
     @route("GET", r"^/api/document-tree$")
     def document_tree(self, actor, body, params):
         return self.gateway.list_doc_tree(actor)
@@ -470,7 +530,7 @@ def make_handler(api):
             self.send_header("Content-Type", payload.content_type)
             self.send_header("Content-Length", str(len(payload.data)))
             self.send_header("Content-Disposition",
-                             f'attachment; filename="{payload.filename}"')
+                             f'{payload.disposition}; filename="{payload.filename}"')
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(payload.data)

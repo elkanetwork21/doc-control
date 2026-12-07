@@ -417,6 +417,9 @@ document.addEventListener("click", (event) => {
     // hide grid/stack wrappers that have no visible child (innermost first)
     [".stack", ".grid-2", ".grid-equal"].forEach((sel) => {
       document.querySelectorAll(sel).forEach((wrap) => {
+        // Wrapper yang sekaligus panel (punya data-view) sudah diatur di atas;
+        // jangan ditimpa oleh pengecekan anak yang terlihat.
+        if (wrap.hasAttribute("data-view")) return;
         const visible = Array.from(wrap.children).some((c) => c.style.display !== "none");
         wrap.style.display = visible ? "" : "none";
       });

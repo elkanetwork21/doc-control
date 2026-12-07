@@ -107,6 +107,14 @@
         </svg>
         Pengaturan
       </a>
+      <a href="#departemen" data-view="departemen" class="sidebar-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16"></path>
+          <path d="M15 9h3a2 2 0 0 1 2 2v10"></path>
+          <path d="M8 7h3M8 11h3M8 15h3M2 21h20"></path>
+        </svg>
+        Departemen
+      </a>
       <a href="#tipe" data-view="tipe" class="sidebar-link">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M20.6 13.4 12 22 2 12V4h8z"></path>
@@ -305,7 +313,7 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Username</th><th>Nama</th><th>Email</th><th>Peran</th><th>Status</th><th class="right">Aksi</th></tr></thead>
+          <thead><tr><th>Username</th><th>Nama</th><th>Email</th><th>Peran</th><th>Departemen</th><th>Status</th><th class="right">Aksi</th></tr></thead>
           <tbody id="userRows"></tbody>
         </table>
       </div>
@@ -366,6 +374,26 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
         <table>
           <thead><tr><th>#</th><th>Dokumen</th><th>Pegawai</th><th>Status</th><th>Berakhir</th><th>File kerja</th></tr></thead>
           <tbody id="coRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" data-view="departemen">
+      <div class="card-head">
+        <h2>Departemen</h2>
+        <span class="hint" id="deptCount"></span>
+        <span class="spacer"></span>
+        <button class="btn primary sm" type="button" id="addDeptBtn">Tambah departemen</button>
+      </div>
+      <p class="small muted mb-3 max-w-[80ch]">
+        Kode departemen dipakai untuk menentukan dokumen siapa yang terlihat, folder tujuan
+        dokumen baru, dan pilihan departemen pada akun pengguna. Mengganti kode akan
+        memperbarui referensi di pengguna dan dokumen.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Kode</th><th>Nama</th><th>Dipakai</th><th>Status</th><th class="right">Aksi</th></tr></thead>
+          <tbody id="deptRows"></tbody>
         </table>
       </div>
     </section>
