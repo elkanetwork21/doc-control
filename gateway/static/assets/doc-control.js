@@ -664,7 +664,7 @@ document.getElementById("newDocQueue").addEventListener("click", async (event) =
     const id = Number(approveBtn.getAttribute("data-approve-new"));
     openDialog({
       title: "Setujui dokumen baru",
-      desc: "Tentukan departemen tujuan. Kode dokumen dan folder mengikuti departemen.",
+      desc: "Tentukan departemen tujuan. File disimpan di &lt;folder departemen&gt;/&lt;jenis dokumen&gt;/ sesuai struktur di NAS.",
       fields: [
         { name: "department", label: "Departemen tujuan", type: "select", required: true,
           options: D.departments.map((d) => ({

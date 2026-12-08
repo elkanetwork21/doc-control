@@ -805,6 +805,64 @@ class GatewayCase(unittest.TestCase):
         self.assertEqual(approved["status"], "APPROVED")
         self.assertTrue((self.storage.doc_root / approved["nas_path"]).is_file())
 
+    def test_30_sync_membuat_departemen_dari_folder_nas(self):
+        # Struktur asli NAS: <DEPARTEMEN>/<JENIS DOKUMEN>/file.
+        target = self.storage.doc_root / "PRODUKSI" / "2. LAPORAN"
+        target.mkdir(parents=True)
+        (target / "berita-acara.docx").write_bytes(b"isi berita acara")
+        (target / "~$draf.docx").write_bytes(b"file kunci office")
+
+        result = self.call("POST", "/api/documents/sync", "dewi")
+        self.assertIn("PRODUKSI", [d["code"] for d in result["departments"]])
+
+        depts = {d["code"]: d for d in self.call(
+            "GET", "/api/departments?include_inactive=1", "it")["departments"]}
+        self.assertEqual(depts["PRODUKSI"]["name"], "PRODUKSI")
+        self.assertEqual(depts["PRODUKSI"]["folder"], "PRODUKSI")
+
+        docs = self.call("GET", "/api/documents", "dewi")["documents"]
+        synced = [d for d in docs if d["title"] == "berita-acara"]
+        self.assertEqual(len(synced), 1)
+        self.assertEqual(synced[0]["department"], "PRODUKSI")
+        self.assertNotIn("draf", [d["title"] for d in docs])
+
+        # Pegawai departemen lain tidak ikut melihat dokumen itu.
+        others = [d["doc_code"] for d in
+                  self.call("GET", "/api/documents", "budi")["documents"]]
+        self.assertNotIn(synced[0]["doc_code"], others)
+
+        # Sinkron kedua tidak mendaftarkan ulang file yang sama.
+        again = self.call("POST", "/api/documents/sync", "dewi")
+        self.assertEqual(again["added"], 0)
+
+    def test_31_upload_masuk_folder_departemen_dan_jenis(self):
+        self.use_fake_scanner(0)
+        created = self.upload_document()
+        approved = self.call(
+            "POST", f"/api/new-documents/{created['id']}/approve", "dewi",
+            {"department": "FIN"})
+        # Folder departemen "finance" sudah ada di DOC-CONTROL (dicocokkan ke
+        # nama departemen Finance) dan diberi subfolder jenis dokumen.
+        self.assertTrue(approved["nas_path"].startswith("finance/"))
+        self.assertEqual(approved["nas_path"].count("/"), 2)
+        self.assertTrue((self.storage.doc_root / approved["nas_path"]).is_file())
+
+        dept = next(d for d in self.call(
+            "GET", "/api/departments?include_inactive=1", "it")["departments"]
+            if d["code"] == "FIN")
+        self.assertEqual(dept["folder"], "finance")
+
+        # Unggahan berikutnya memakai folder jenis dokumen yang sama dan tidak
+        # menimpa file dengan nama yang sama.
+        second = self.upload_document()
+        again = self.call(
+            "POST", f"/api/new-documents/{second['id']}/approve", "dewi",
+            {"department": "FIN"})
+        self.assertNotEqual(again["nas_path"], approved["nas_path"])
+        self.assertEqual(again["nas_path"].rsplit("/", 1)[0],
+                         approved["nas_path"].rsplit("/", 1)[0])
+        self.assertTrue((self.storage.doc_root / again["nas_path"]).is_file())
+
     def test_26_upload_terinfeksi_ditolak(self):
         self.use_fake_scanner(1, "Eicar-Test-Signature FOUND")
         blocked = self.upload_document(expect=422)

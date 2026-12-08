@@ -517,13 +517,13 @@ class Api:
     @route("POST", r"^/api/departments$")
     def create_department(self, actor, body, params):
         return self.gateway.create_department(
-            actor, body.get("code"), body.get("name"))
+            actor, body.get("code"), body.get("name"), body.get("folder"))
 
     @route("POST", r"^/api/departments/(?P<dept_id>\d+)/update$")
     def update_department(self, actor, body, params, dept_id):
         return self.gateway.update_department(
             actor, int(dept_id), body.get("code"), body.get("name"),
-            body.get("active"))
+            body.get("active"), body.get("folder"))
 
     @route("GET", r"^/api/document-tree$")
     def document_tree(self, actor, body, params):

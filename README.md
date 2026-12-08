@@ -29,7 +29,8 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
   Word/Excel dari share (dipasang sekali per PC, tanpa admin).
 - Isolasi departemen: pegawai hanya melihat dan bisa mengajukan edit untuk
   dokumen departemennya sendiri; Dokumen Control dan IT lintas departemen.
-- Kelola departemen dari halaman IT: buat, ubah nama/kode, aktif/nonaktif.
+- Kelola departemen dari halaman IT: buat, ubah nama/kode/folder NAS,
+  aktif/nonaktif.
   Mengganti kode otomatis memperbarui referensi pengguna, dokumen, dan riwayat
   upload.
 - Ganti password sendiri dari halaman pegawai; admin wajib mengisi password
@@ -194,14 +195,14 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | GET | `/api/documents?q=` | user | daftar dokumen + status + hash (difilter per departemen untuk USER) |
 | POST | `/api/documents/sync` | DC/ADMIN | daftarkan file di folder DOC-CONTROL yang belum terdaftar sebagai dokumen |
 | GET | `/api/departments?include_inactive=1` | user | daftar departemen |
-| POST | `/api/departments` | ADMIN | `{code, name}` |
-| POST | `/api/departments/:id/update` | ADMIN | `{code?, name?, active?}` — ganti kode ikut cascade |
+| POST | `/api/departments` | ADMIN | `{code, name, folder?}` — `folder` relatif di DOC-CONTROL (mis. `FINANCE`) |
+| POST | `/api/departments/:id/update` | ADMIN | `{code?, name?, folder?, active?}` — ganti kode ikut cascade |
 | POST | `/api/documents/upload` | user | `{filename, content_base64, doc_type_id, title?, reason?}` — dipindai virus dulu; `422 virus_detected` / `503 antivirus_unavailable` |
 | GET | `/api/documents/:doc_code/preview` | user/DC/ADMIN | pratinjau inline; USER hanya dokumen departemennya; `415 preview_unsupported` untuk format non-preview |
 | GET | `/api/new-documents/:id/preview` | pemilik/DC/ADMIN | pratinjau file unggahan yang masih menunggu tinjauan |
 | GET | `/api/doc-preview?path=` | DC/ADMIN | pratinjau file di penjelajah (termasuk file belum terdaftar) |
 | GET | `/api/new-documents?scope=mine\|pending\|all` | user / DC | antrean dokumen baru + hasil pindai |
-| POST | `/api/new-documents/:id/approve` | DC/ADMIN | `{department, doc_code?}` — pindahkan file yang sudah lolos pindai |
+| POST | `/api/new-documents/:id/approve` | DC/ADMIN | `{department, doc_code?}` — pindahkan file ke `<folder departemen>/<jenis dokumen>/` |
 | POST | `/api/new-documents/:id/reject` | DC/ADMIN | `{note}` |
 | GET | `/api/doc-file?path=` | DC/ADMIN | buka/unduh file otoritatif di DOC-CONTROL |
 | POST | `/api/doc-folders` | DC/ADMIN | `{path}` — buat folder |
@@ -412,13 +413,20 @@ dan menulis peringatan di log.
 Folder yang dipilih biasanya sudah berisi dokumen. Saat **Simpan folder**, isi
 folder DOC-CONTROL langsung dipindai dan file yang belum terdaftar dibuatkan
 baris dokumen (`documents`), jadi muncul di daftar dokumen tanpa perlu diunggah
-ulang. Departemen diambil dari nama folder level pertama bila cocok dengan kode
-departemen (`FIN/laporan.xlsx` → `FIN`); file di root atau folder lain tetap
-terdaftar tanpa departemen sehingga hanya terlihat oleh Dokumen Control/IT.
-Dokumen yang sudah ada tidak diubah, file tersembunyi dan file kunci Office
-(`~$...`) dilewati, dan satu kali pindai dibatasi 2000 file. Untuk file yang
-ditambahkan langsung di NAS setelahnya, klik **Daftarkan dokumen di folder**
-(`POST /api/documents/sync`).
+ulang. Struktur asli di NAS dipakai apa adanya: folder level pertama dianggap
+folder departemen dan subfoldernya jenis dokumen
+(`1.1. DOKUMEN PRW/FINANCE/2. LAPORAN/laporan.xlsx`). Departemen yang belum ada
+dibuat otomatis dengan nama = nama folder, jadi nama folder itu langsung menjadi
+departemen pilihan akun pegawai; folder yang cocok dengan kode atau nama
+departemen yang sudah ada (`FIN`, `Finance`, `FINANCE`) memakai departemen itu.
+Folder departemen disimpan di kolom **folder** pada halaman IT dan bisa diubah
+kapan saja. Dokumen lama yang belum punya departemen ikut dilengkapi saat
+sinkron, dokumen yang sudah ada tidak diubah, file tersembunyi dan file kunci
+Office (`~$...`) dilewati, dan satu kali pindai dibatasi 2000 file. Untuk file
+yang ditambahkan langsung di NAS setelahnya, klik **Daftarkan dokumen di folder**
+(`POST /api/documents/sync`). Unggahan baru yang disetujui Dokumen Control
+disimpan di `<folder departemen>/<jenis dokumen>/`; folder jenis dokumen yang
+sudah ada dipakai ulang, termasuk bila namanya berpenomoran (`2. LAPORAN`).
 
 Saat gateway jalan di Docker, penjelajah folder hanya menampilkan folder yang
 sudah di-mount ke container — bukan seluruh filesystem NAS. Untuk memakai folder

@@ -287,8 +287,12 @@
       </p>
       <p class="small muted mt-1">
         File yang sudah ada di folder DOC-CONTROL otomatis didaftarkan sebagai dokumen saat
-        folder disimpan, jadi tidak perlu diunggah ulang. Kalau file ditambahkan langsung di
-        NAS setelah itu, klik <b>Daftarkan dokumen di folder</b> untuk memindainya lagi.
+        folder disimpan, jadi tidak perlu diunggah ulang. Struktur asli di NAS dipakai apa
+        adanya: folder level pertama = departemen, subfoldernya = jenis dokumen — jadi pilih
+        folder yang isinya langsung folder departemen (mis.
+        <code class="mono">1.1. DOKUMEN PRW</code>), bukan folder di atasnya. Kalau file
+        ditambahkan langsung di NAS setelah itu, klik <b>Daftarkan dokumen di folder</b> untuk
+        memindainya lagi.
       </p>
     </section>
 
@@ -425,9 +429,12 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
         <button class="btn primary sm" type="button" id="addDeptBtn">Tambah departemen</button>
       </div>
       <p class="small muted mb-3 max-w-[80ch]">
-        Kode departemen dipakai untuk menentukan dokumen siapa yang terlihat, folder tujuan
-        dokumen baru, dan pilihan departemen pada akun pengguna. Mengganti kode akan
-        memperbarui referensi di pengguna dan dokumen.
+        Kode departemen dipakai untuk menentukan dokumen siapa yang terlihat dan pilihan
+        departemen pada akun pengguna. Kolom <b>folder</b> adalah nama folder departemen di
+        DOC-CONTROL (mis. <code class="mono">FINANCE</code>). Kalau dikosongkan, sinkronisasi
+        membuat departemen dari nama folder dan mencatat foldernya otomatis; unggahan baru
+        disimpan di <code class="mono">&lt;folder departemen&gt;/&lt;jenis dokumen&gt;/</code>.
+        Mengganti kode akan memperbarui referensi di pengguna dan dokumen.
       </p>
       <div class="table-wrap">
         <table>

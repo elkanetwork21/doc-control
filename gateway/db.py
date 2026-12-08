@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS departments (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     code       TEXT NOT NULL UNIQUE,
     name       TEXT NOT NULL,
+    folder     TEXT NOT NULL DEFAULT '',  -- folder di DOC-CONTROL (relatif)
     active     INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
@@ -194,6 +195,12 @@ class Database:
             try:
                 conn.execute(
                     "ALTER TABLE users ADD COLUMN department TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
+            # Migrasi DB lama: folder NAS milik departemen (hirarki DOC-CONTROL).
+            try:
+                conn.execute(
+                    "ALTER TABLE departments ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
             except sqlite3.OperationalError:
                 pass
             # Migrasi DB lama: hasil pemindaian virus pada unggahan dokumen baru.

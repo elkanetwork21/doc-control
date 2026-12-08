@@ -201,9 +201,17 @@ function renderRoots() {
 function syncMessage(sync) {
   if (!sync) return "";
   if (sync.error) return " Sinkronisasi dokumen gagal: " + sync.error;
-  if (!sync.added) return " Semua file di folder sudah terdaftar sebagai dokumen.";
-  return " " + sync.added + " dokumen didaftarkan dari isi folder." +
-    (sync.truncated ? " Pemindaian dipotong; jalankan lagi untuk sisanya." : "");
+  const parts = [];
+  if (sync.added) parts.push(sync.added + " dokumen didaftarkan dari isi folder.");
+  if (sync.updated) parts.push(sync.updated + " dokumen lama dilengkapi departemennya.");
+  if (sync.departments && sync.departments.length) {
+    const names = sync.departments.slice(0, 5).map((d) => d.name);
+    parts.push(sync.departments.length + " departemen dibuat dari nama folder: " +
+      names.join(", ") + (sync.departments.length > names.length ? ", …" : "") + ".");
+  }
+  if (sync.truncated) parts.push("Pemindaian dipotong; jalankan lagi untuk sisanya.");
+  if (!parts.length) return " Semua file di folder sudah terdaftar sebagai dokumen.";
+  return " " + parts.join(" ");
 }
 
 async function saveRoots() {
@@ -244,10 +252,8 @@ async function syncDocuments() {
   status.textContent = "Memindai folder DOC-CONTROL…";
   try {
     const result = await api("api/documents/sync", { method: "POST", body: {} });
-    status.textContent = result.added
-      ? result.added + " dokumen didaftarkan dari " + result.root + "."
-      : "Semua file di " + result.root + " sudah terdaftar sebagai dokumen.";
-    toast(result.added ? result.added + " dokumen didaftarkan." : "Tidak ada dokumen baru.");
+    status.textContent = "Selesai memindai " + result.root + "." + syncMessage(result);
+    toast(syncMessage(result).trim() || "Folder sudah sinkron.");
     await load(true);
   } catch (err) {
     status.textContent = "Gagal memindai folder: " + (err.message || err);
@@ -524,7 +530,10 @@ function renderDepartments() {
   tbody.innerHTML = A.departments.map((dept) => `
     <tr>
       <td class="mono">${esc(dept.code)}</td>
-      <td>${esc(dept.name)}</td>
+      <td>
+        <div>${esc(dept.name)}</div>
+        <div class="cell-meta mono">${esc(dept.folder || "folder mengikuti nama")}</div>
+      </td>
       <td class="cell-meta">${esc(departmentUsage(dept.code))}</td>
       <td>${dept.active
         ? '<span class="badge s-CHECKED_IN"><i></i>Aktif</span>'
@@ -547,12 +556,15 @@ function openDepartmentDialog(deptId) {
     title: isEdit ? `Edit departemen ${dept.code}` : "Tambah departemen",
     desc: isEdit
       ? "Ganti kode akan memperbarui referensi di pengguna dan dokumen terkait."
-      : "Kode dipakai sebagai folder tujuan dokumen baru dan batas akses pegawai.",
+      : "Kode dipakai sebagai batas akses pegawai. Folder diisi nama folder departemen di NAS (mis. FINANCE).",
     fields: [
       { name: "code", label: "Kode", required: true,
         value: dept ? dept.code : "", placeholder: "FIN" },
       { name: "name", label: "Nama", required: true,
         value: dept ? dept.name : "", placeholder: "Finance" },
+      { name: "folder", label: "Folder di DOC-CONTROL (opsional)",
+        value: dept ? (dept.folder || "") : "",
+        placeholder: "FINANCE atau 1.1. DOKUMEN PRW/FINANCE" },
       ...(isEdit ? [{ name: "active", label: "Status", type: "select",
         options: [{ value: "1", label: "Aktif" }, { value: "0", label: "Nonaktif" }],
         value: dept.active ? "1" : "0" }] : []),
@@ -566,6 +578,7 @@ function openDepartmentDialog(deptId) {
             body: {
               code: values.code,
               name: values.name,
+              folder: values.folder,
               active: values.active === "1",
             },
           });
@@ -573,7 +586,7 @@ function openDepartmentDialog(deptId) {
         } else {
           await api("api/departments", {
             method: "POST",
-            body: { code: values.code, name: values.name },
+            body: { code: values.code, name: values.name, folder: values.folder },
           });
           toast("Departemen ditambahkan.", "ok");
         }

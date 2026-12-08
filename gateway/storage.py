@@ -108,6 +108,12 @@ class Storage:
         path.mkdir(parents=True)
         return path
 
+    def ensure_doc_folder(self, relative):
+        """Buat folder (termasuk induknya) bila belum ada; return Path-nya."""
+        path = _safe_join(self.doc_root, self.doc_relative(relative))
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
     def rename_doc_folder(self, relative, new_name):
         source = self.doc_dir(relative)
         if source == self.doc_root:

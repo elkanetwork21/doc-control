@@ -162,6 +162,7 @@ class Gateway:
             "id": row["id"],
             "code": row["code"],
             "name": row["name"],
+            "folder": row["folder"] or "",
             "active": bool(row["active"]),
             "created_at": row["created_at"],
         }
@@ -186,6 +187,102 @@ class Gateway:
             raise ApiError(400, "invalid_department",
                            f"Departemen {code} tidak terdaftar atau nonaktif.")
         return row
+
+    # ------------------------------------------------- hirarki folder NAS
+    # Struktur folder asli: <DEPARTEMEN>/<JENIS DOKUMEN>/file. Nama folder
+    # departemen dipakai sebagai identitas departemen, jadi pencocokan di bawah
+    # ini sengaja longgar: penomoran di depan dan tanda baca diabaikan.
+    @staticmethod
+    def _name_key(text):
+        """Kunci longgar: "1. FINANCE" dan "Finance" sama-sama jadi "finance"."""
+        text = re.sub(r"^[0-9]+[.)\-_\s]*", "", (text or "").strip().casefold())
+        return re.sub(r"[^0-9a-z]+", "", text)
+
+    @classmethod
+    def _folder_key(cls, path):
+        parts = [part for part in (path or "").replace("\\", "/").split("/") if part]
+        return "/".join(cls._name_key(part) for part in parts)
+
+    @classmethod
+    def _folder_part(cls, text):
+        """Nama folder yang aman dibuat di NAS dari nama bebas."""
+        cleaned = re.sub(r'[\\/:*?"<>|]+', " ", text or "")
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+        return cleaned[:80]
+
+    @classmethod
+    def _normalize_department_folder(cls, value):
+        """Folder departemen disimpan relatif terhadap folder DOC-CONTROL."""
+        raw = (value or "").strip().replace("\\", "/")
+        if not raw:
+            return ""
+        if raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+            raise ApiError(
+                400, "invalid_path",
+                "Folder departemen harus relatif terhadap folder DOC-CONTROL, "
+                "mis. FINANCE atau 1.1. DOKUMEN PRW/FINANCE.")
+        parts = [part for part in raw.strip("/").split("/") if part]
+        if any(part in (".", "..") for part in parts):
+            raise ApiError(400, "invalid_path", "Folder departemen tidak valid.")
+        return "/".join(parts)
+
+    @classmethod
+    def _department_index(cls, rows):
+        """Peta folder/nama -> kode departemen untuk membaca isi DOC-CONTROL."""
+        by_path, by_name = {}, {}
+        for row in rows:
+            key = cls._name_key(row["code"])
+            if key:
+                by_name.setdefault(key, row["code"])
+        for row in rows:
+            folder = (row["folder"] or "").rstrip("/")
+            for text in (row["name"], folder.rsplit("/", 1)[-1]):
+                key = cls._name_key(text)
+                if key:
+                    by_name.setdefault(key, row["code"])
+            if folder:
+                by_path[cls._folder_key(folder)] = row["code"]
+        return by_path, by_name
+
+    @classmethod
+    def _match_department(cls, relative_dir, by_path, by_name):
+        """Cocokkan folder departemen terdekat dari root: (kode, path folder).
+
+        Dicek dari yang paling dekat root supaya subfolder jenis dokumen yang
+        kebetulan bernama sama dengan departemen lain tidak mengambil alih.
+        """
+        parts = [part for part in (relative_dir or "").replace("\\", "/").split("/")
+                 if part]
+        for size in range(1, len(parts) + 1):
+            candidate = parts[:size]
+            path = "/".join(candidate)
+            code = by_path.get("/".join(cls._name_key(part) for part in candidate))
+            if code:
+                return code, path
+            code = by_name.get(cls._name_key(candidate[-1]))
+            if code:
+                return code, path
+        return "", ""
+
+    @classmethod
+    def _resolve_department(cls, relative_dir, by_path, by_name):
+        return cls._match_department(relative_dir, by_path, by_name)[0]
+
+    @classmethod
+    def _new_department_code(cls, folder_name, taken):
+        """Kode departemen dari nama folder; unik dan sesuai aturan kode."""
+        base = re.sub(r"^[0-9]+[.)\-_\s]*", "", (folder_name or "").strip())
+        base = re.sub(r"[^A-Za-z0-9]+", "_", base).strip("_").upper() or "DEP"
+        if len(base) < 2:
+            base = "DEP"
+        base = base[:18]
+        code = base
+        counter = 2
+        while code in taken:
+            suffix = "_%d" % counter
+            code = base[:20 - len(suffix)] + suffix
+            counter += 1
+        return code
 
     def _need_department(self, actor, doc):
         """Pegawai hanya boleh menyentuh dokumen departemennya sendiri.
@@ -373,28 +470,67 @@ class Gateway:
         Folder NAS sering sudah berisi dokumen sebelum gateway dipasang. Tanpa
         langkah ini file tersebut tidak muncul di daftar dokumen (tabel
         documents masih kosong) sampai diunggah ulang lewat "Unggah dokumen
-        baru". Sinkronisasi membaca isi folder lalu membuat baris dokumen untuk
-        file yang belum terdaftar; dokumen yang sudah ada tidak diubah.
+        baru".
 
-        Departemen diambil dari nama folder level pertama bila cocok dengan
-        kode departemen (mis. FIN/laporan.xlsx -> FIN). File di root atau di
-        folder lain tetap terdaftar tanpa departemen, jadi hanya terlihat oleh
-        Dokumen Control/IT sampai departemennya diisi.
+        Folder level pertama di bawah DOC-CONTROL dianggap folder departemen,
+        mengikuti struktur asli <DEPARTEMEN>/<JENIS DOKUMEN>/file. Departemen
+        yang belum terdaftar dibuat otomatis memakai nama folder itu,
+        sehingga nama folder departemen langsung menjadi departemen pilihan akun
+        pengguna. Folder yang namanya cocok dengan kode atau nama departemen yang
+        sudah ada (FIN, Finance, FINANCE) memakai departemen tersebut, dan folder
+        aslinya dicatat supaya unggahan berikutnya mendarat di lokasi yang sama.
+        Departemen dan foldernya bisa diubah lagi dari halaman IT.
         """
         actor = self._actor(actor_name)
         self._need(actor, "DOC_CONTROL", "ADMIN")
         from .storage import sha256_file
 
         root = self.storage.doc_root
-        known = {row["nas_path"] for row in
-                 self.db.conn().execute("SELECT nas_path FROM documents")}
-        departments = {row["code"].upper(): row["code"] for row in
-                       self.db.conn().execute("SELECT code FROM departments")}
+        known = {row["nas_path"]: row for row in
+                 self.db.conn().execute("SELECT * FROM documents").fetchall()}
+        departments = self.db.conn().execute(
+            "SELECT * FROM departments").fetchall()
+        by_path, by_name = self._department_index(departments)
+
+        # Folder level pertama = folder departemen. Dibuat sekali di sini supaya
+        # dokumen di bawahnya langsung punya departemen dan bisa dipilihkan ke
+        # akun pegawai.
+        planned = []
+        taken = {row["code"] for row in departments}
+        try:
+            top_level = sorted((p for p in root.iterdir()
+                                if p.is_dir() and not p.name.startswith(".")),
+                               key=lambda p: p.name.casefold())
+        except OSError as exc:
+            raise ApiError(400, "path_not_found",
+                           f"Folder DOC-CONTROL tidak bisa dibaca: {exc}")
+        for folder in top_level:
+            if self._resolve_department(folder.name, by_path, by_name):
+                continue
+            code = self._new_department_code(folder.name, taken)
+            planned.append({"code": code, "name": folder.name[:80] or code,
+                            "folder": folder.name})
+            taken.add(code)
+            by_path[self._folder_key(folder.name)] = code
+            by_name.setdefault(self._name_key(folder.name), code)
 
         found = []
         truncated = False
+        folder_updates = {}
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            relative_dir = Path(dirpath).relative_to(root).as_posix()
+            if relative_dir == ".":
+                relative_dir = ""
+            department, dept_folder = self._match_department(
+                relative_dir, by_path, by_name)
+            known_folder = folder_updates.get(department)
+            if department and dept_folder and \
+                    (known_folder is None or len(dept_folder) < len(known_folder)):
+                # Catat folder asli departemen supaya unggahan berikutnya mendarat
+                # di lokasi yang sama (termasuk bila DOC-CONTROL berada di bawah
+                # subfolder seperti 1.1. DOKUMEN PRW).
+                folder_updates[department] = dept_folder
             for name in sorted(filenames):
                 # Lewati file tersembunyi dan file kunci sementara Office
                 # (~$laporan.docx) yang bukan dokumen sungguhan.
@@ -414,19 +550,45 @@ class Gateway:
                     file_hash = sha256_file(path)
                 except OSError:
                     continue
-                first = relative.split("/", 1)[0] if "/" in relative else ""
                 found.append({
                     "nas_path": relative,
-                    "department": departments.get(first.upper(), ""),
+                    "department": department,
                     "title": Path(name).stem or name,
                     "hash": file_hash,
                 })
             if truncated:
                 break
 
-        if found:
+        # Dokumen lama yang terdaftar sebelum folder departemen dikenali
+        # dilengkapi departemennya, jadi tidak perlu didaftarkan ulang.
+        updated = []
+        for relative, row in known.items():
+            if (row["department"] or "").strip():
+                continue
+            parent = relative.rsplit("/", 1)[0] if "/" in relative else ""
+            department = self._resolve_department(parent, by_path, by_name)
+            if department:
+                updated.append((department, row["id"]))
+
+        # Hanya departemen yang foldernya belum tercatat yang perlu diisi.
+        missing_folders = {row["code"] for row in departments
+                           if not (row["folder"] or "")}
+        folder_updates = {code: path for code, path in folder_updates.items()
+                          if code in missing_folders}
+
+        if found or planned or updated or folder_updates:
             now = clock.iso(self.now())
             with self.db.write() as conn:
+                for department in planned:
+                    conn.execute(
+                        "INSERT INTO departments (code, name, folder, active,"
+                        " created_at) VALUES (?, ?, ?, 1, ?)",
+                        (department["code"], department["name"],
+                         department["folder"], now))
+                    self._audit(conn, actor["username"], "department.created",
+                                "department", department["code"],
+                                {"folder": department["folder"],
+                                 "source": "sync"})
                 for item in found:
                     item["doc_code"] = self._generate_doc_code(item["department"])
                     conn.execute(
@@ -435,20 +597,99 @@ class Gateway:
                         " VALUES (?, ?, ?, ?, ?, 'AVAILABLE', ?)",
                         (item["doc_code"], item["title"], item["department"],
                          item["nas_path"], item["hash"], now))
+                for department, doc_id in updated:
+                    conn.execute(
+                        "UPDATE documents SET department = ? WHERE id = ?",
+                        (department, doc_id))
+                for code, folder in folder_updates.items():
+                    conn.execute(
+                        "UPDATE departments SET folder = ? WHERE code = ?"
+                        " AND (folder IS NULL OR folder = '')", (folder, code))
                 self._audit(conn, actor["username"], "documents.synced",
                             "document", str(root),
                             {"root": str(root), "added": len(found),
+                             "updated": len(updated),
+                             "departments": [d["code"] for d in planned],
                              "truncated": truncated})
 
         return {
             "root": str(root),
             "added": len(found),
+            "updated": len(updated),
             "truncated": truncated,
+            "departments": planned,
             "documents": [{"doc_code": item["doc_code"],
                            "nas_path": item["nas_path"],
                            "department": item["department"]}
                           for item in found],
         }
+
+    def _find_department_folder(self, dept):
+        """Folder departemen yang sudah ada di DOC-CONTROL (dicocokkan longgar)."""
+        keys = {self._name_key(dept["code"]), self._name_key(dept["name"])}
+        keys.discard("")
+        try:
+            entries = sorted(self.storage.doc_root.iterdir(),
+                             key=lambda p: p.name.casefold())
+        except OSError:
+            return ""
+        for entry in entries:
+            if entry.is_dir() and not entry.name.startswith(".") \
+                    and self._name_key(entry.name) in keys:
+                return entry.name
+        return ""
+
+    def _department_folder(self, dept, actor_name):
+        """Folder NAS milik departemen; dicari dulu, dibuat bila belum ada."""
+        relative = self._normalize_department_folder(dept["folder"])
+        if not relative:
+            relative = (self._find_department_folder(dept)
+                        or self._folder_part(dept["name"]) or dept["code"])
+        self.storage.ensure_doc_folder(relative)
+        if not dept["folder"]:
+            # Ingat folder yang dipakai supaya sinkronisasi & upload berikutnya
+            # tetap konsisten dengan struktur di NAS.
+            with self.db.write() as conn:
+                conn.execute("UPDATE departments SET folder = ? WHERE id = ?",
+                             (relative, dept["id"]))
+            self._audit(self.db.conn(), actor_name, "department.updated",
+                        "department", str(dept["id"]),
+                        {"folder": relative, "source": "upload"})
+        return relative
+
+    def _type_folder(self, dept_folder, doc_type):
+        """Subfolder jenis dokumen di dalam folder departemen.
+
+        Folder yang sudah ada dipakai ulang (nama atau kode jenis dokumen),
+        kalau belum ada dibuat dari nama jenis dokumen. Unggahan tanpa jenis
+        dokumen ditaruh langsung di folder departemen.
+        """
+        if doc_type is None:
+            return ""
+        keys = {self._name_key(doc_type["code"]), self._name_key(doc_type["name"])}
+        keys.discard("")
+        try:
+            folder = self.storage.doc_dir(dept_folder)
+            entries = sorted(folder.iterdir(), key=lambda p: p.name.casefold())
+        except (OSError, StorageError):
+            entries = []
+        for entry in entries:
+            if entry.is_dir() and self._name_key(entry.name) in keys:
+                return entry.name
+        part = self._folder_part(doc_type["name"]) or doc_type["code"]
+        self.storage.ensure_doc_folder(f"{dept_folder}/{part}")
+        return part
+
+    def _unique_doc_path(self, directory, filename):
+        """Path tujuan unik supaya file yang namanya sama tidak tertimpa."""
+        base = Path(filename)
+        candidate = f"{directory}/{filename}"
+        counter = 2
+        while (self.storage.doc_root / candidate).exists():
+            candidate = f"{directory}/{base.stem} ({counter}){base.suffix}"
+            counter += 1
+        return candidate
+
 
     def browse_folders(self, actor_name, path_text):
         """Daftar sub-folder untuk pemilih folder di halaman IT.
@@ -725,7 +966,8 @@ class Gateway:
             raise ApiError(404, "not_found", "Permintaan dokumen baru tidak ditemukan.")
         if row["status"] != "PENDING":
             raise ApiError(409, "invalid_state", "Permintaan sudah diproses.")
-        department = self._require_department(department)["code"]
+        dept = self._require_department(department)
+        department = dept["code"]
         # generate doc_code
         if not doc_code:
             doc_code = self._generate_doc_code(department)
@@ -734,12 +976,19 @@ class Gateway:
             "SELECT id FROM documents WHERE doc_code = ?", (doc_code,)).fetchone()
         if existing is not None:
             raise ApiError(409, "duplicate_code", "Kode dokumen sudah ada.")
-        # sanitize folder + filename
-        import re as _re
-        folder = _re.sub(r"[^A-Za-z0-9._-]", "-", department).strip("-") or "umum"
+        # Simpan mengikuti struktur asli DOC-CONTROL:
+        # <folder departemen>/<folder jenis dokumen>/<file>.
         from .storage import _sanitize_filename
         filename = _sanitize_filename(row["original_filename"])
-        nas_path = "%s/%s" % (folder, filename)
+        doc_type = None
+        if row["doc_type_id"] is not None:
+            doc_type = self.db.conn().execute(
+                "SELECT * FROM document_types WHERE id = ?",
+                (row["doc_type_id"],)).fetchone()
+        dept_folder = self._department_folder(dept, actor["username"])
+        type_folder = self._type_folder(dept_folder, doc_type)
+        target_dir = f"{dept_folder}/{type_folder}" if type_folder else dept_folder
+        nas_path = self._unique_doc_path(target_dir, filename)
         # move file
         self.storage.move_upload_to_doc(row["stored_path"], nas_path)
         from .storage import sha256_file
@@ -1192,11 +1441,12 @@ class Gateway:
         return [self._department_payload(row)
                 for row in self.db.conn().execute(sql).fetchall()]
 
-    def create_department(self, actor_name, code, name):
+    def create_department(self, actor_name, code, name, folder=""):
         actor = self._actor(actor_name)
         self._need(actor, "ADMIN")
         code = self._normalize_department_code(code)
         name = (name or "").strip()
+        folder = self._normalize_department_folder(folder)
         if not name:
             raise ApiError(400, "invalid_input", "Nama departemen wajib diisi.")
         if len(name) > 80:
@@ -1206,18 +1456,19 @@ class Gateway:
             raise ApiError(409, "duplicate_department", "Kode departemen sudah ada.")
         now = clock.iso(self.now())
         cursor = self.db.conn().execute(
-            "INSERT INTO departments (code, name, active, created_at)"
-            " VALUES (?, ?, 1, ?)", (code, name, now))
+            "INSERT INTO departments (code, name, folder, active, created_at)"
+            " VALUES (?, ?, ?, 1, ?)", (code, name, folder, now))
         self.db.conn().commit()
         dept_id = cursor.lastrowid
         self._audit(self.db.conn(), actor["username"], "department.created",
-                    "department", str(dept_id), {"code": code, "name": name})
+                    "department", str(dept_id),
+                    {"code": code, "name": name, "folder": folder})
         row = self.db.conn().execute(
             "SELECT * FROM departments WHERE id = ?", (dept_id,)).fetchone()
         return self._department_payload(row)
 
     def update_department(self, actor_name, dept_id, code=None, name=None,
-                          active=None):
+                          active=None, folder=None):
         actor = self._actor(actor_name)
         self._need(actor, "ADMIN")
         row = self.db.conn().execute(
@@ -1227,6 +1478,8 @@ class Gateway:
         new_code = (self._normalize_department_code(code)
                     if code is not None else row["code"])
         new_name = ((name or "").strip() if name is not None else row["name"])
+        new_folder = (self._normalize_department_folder(folder)
+                      if folder is not None else (row["folder"] or ""))
         if not new_name:
             raise ApiError(400, "invalid_input", "Nama departemen wajib diisi.")
         new_active = 1 if (active if active is not None else row["active"]) else 0
@@ -1251,8 +1504,9 @@ class Gateway:
 
         with self.db.write() as conn:
             conn.execute(
-                "UPDATE departments SET code = ?, name = ?, active = ? WHERE id = ?",
-                (new_code, new_name, new_active, dept_id))
+                "UPDATE departments SET code = ?, name = ?, folder = ?, active = ?"
+                " WHERE id = ?",
+                (new_code, new_name, new_folder, new_active, dept_id))
             if new_code != row["code"]:
                 # Ganti kode = ganti referensi di pengguna, dokumen, dan riwayat upload.
                 conn.execute("UPDATE users SET department = ? WHERE department = ?",
@@ -1265,6 +1519,7 @@ class Gateway:
             self._audit(conn, actor["username"], "department.updated",
                         "department", str(dept_id),
                         {"code": new_code, "name": new_name,
+                         "folder": new_folder,
                          "active": bool(new_active), "old_code": row["code"]})
         updated = self.db.conn().execute(
             "SELECT * FROM departments WHERE id = ?", (dept_id,)).fetchone()
