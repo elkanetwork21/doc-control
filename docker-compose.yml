@@ -23,6 +23,11 @@ services:
     volumes:
       # POC lokal: semua state di ./data
       - ./data:/data
+      # Folder NAS di luar /data harus di-mount dulu supaya muncul di pemilih
+      # folder halaman IT (container tidak melihat filesystem host). Mount
+      # induknya sekali, lalu pilih sub-folder dari UI:
+      # - /volume1/PR-DATA:/nas/PR-DATA    → pilih /nas/PR-DATA/PUBLIC/...
+      # - /volume1:/nas                    → seluruh volume1
       # Di NAS, ganti dengan bind ke share asli:
       # - /volume1/DOC-CONTROL:/data/shares/DOC-CONTROL
       # - /volume1/WORK-AREA:/data/shares/WORK-AREA

@@ -238,6 +238,8 @@ function folderPickerDialog() {
       <div class="min-w-0">
         <h3 id="folderPickerTitle">Pilih folder</h3>
         <p class="small muted">Isi folder di server/mount NAS. Hanya folder yang ditampilkan.</p>
+        <p class="small muted mb-0">Di Docker, folder NAS harus di-mount dulu ke container
+          (mis. <code class="mono">/volume1/PR-DATA:/nas/PR-DATA</code>) supaya muncul di sini.</p>
       </div>
       <span class="spacer"></span>
       <button class="btn ghost sm" type="button" data-folder-close>Tutup</button>

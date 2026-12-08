@@ -401,11 +401,27 @@ Folder harus sudah ada dan bisa ditulis proses gateway; perubahan langsung
 dipakai tanpa restart dan disimpan di database, jadi tetap berlaku saat gateway
 dijalankan ulang. Tombol **Pilih…** di tiap kolom membuka penjelajah folder
 server (`GET /api/settings/browse`) berisi sub-folder saja — file tidak
-ditampilkan — dengan tombol pintas `volume1`, `mnt`, `media`, dan folder yang
-sedang aktif, jadi path tidak perlu diketik panjang. Pindah ke NAS produksi cukup arahkan dua folder itu ke
-`/volume1/DOC-CONTROL` dan `/volume1/WORK-AREA` dari halaman IT. Kalau folder
-tersimpan belum ada saat start (mis. mount belum terpasang), gateway memakai
-folder default `--data-dir` dan menulis peringatan di log.
+ditampilkan — dengan tombol pintas `volume1`, `nas`, `mnt`, `media`, dan folder
+yang sedang aktif, jadi path tidak perlu diketik panjang. Pindah ke NAS produksi
+cukup arahkan dua folder itu ke `/volume1/DOC-CONTROL` dan
+`/volume1/WORK-AREA` dari halaman IT. Kalau folder tersimpan belum ada saat
+start (mis. mount belum terpasang), gateway memakai folder default `--data-dir`
+dan menulis peringatan di log.
+
+Saat gateway jalan di Docker, penjelajah folder hanya menampilkan folder yang
+sudah di-mount ke container — bukan seluruh filesystem NAS. Untuk memakai folder
+lain (mis. `PR-DATA/PUBLIC/11. SISTEM/DOKUMEN`), tambahkan bind mount di
+`docker-compose.yml` lalu jalankan ulang container:
+
+```yaml
+    volumes:
+      - ./data:/data
+      - /volume1/PR-DATA:/nas/PR-DATA
+```
+
+Setelah itu folder tersebut muncul sebagai `/nas/PR-DATA/...` di pemilih folder,
+dan path itulah yang disimpan sebagai `doc_root`. `DOC-CONTROL` dan `WORK-AREA`
+tetap harus dua folder terpisah (tidak sama atau saling bersarang).
 
 Kalau Windows menampilkan *Windows protected your PC*: **More info** →
 **Run anyway**. Atau klik kanan file → Properties → centang **Unblock** → OK.

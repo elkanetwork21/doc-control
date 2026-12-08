@@ -191,6 +191,18 @@ Catatan konfigurasi:
 - `user: "1026:100"` harus cocok dengan `id svc-editgw`; kalau tidak, container
   tidak bisa menulis ke share (`Permission denied`).
 - `WORK_AREA_SMB` hanya untuk tampilan/helper Windows; tidak mengubah ACL.
+- Folder NAS lain (mis. `PR-DATA/PUBLIC/11. SISTEM/DOKUMEN`) tidak otomatis
+  terlihat di pemilih folder halaman IT: container hanya melihat volume yang
+  di-mount. Mount induknya, lalu pilih path di dalam container:
+
+  ```yaml
+      volumes:
+        - /volume1/PR-DATA:/nas/PR-DATA
+  ```
+
+  Setelah `docker compose up -d`, pilih `/nas/PR-DATA/PUBLIC/11. SISTEM/DOKUMEN`
+  sebagai folder DOC-CONTROL. `WORK-AREA` harus folder lain yang terpisah
+  (tidak di dalam DOC-CONTROL), mis. `/nas/PR-DATA/PUBLIC/11. SISTEM/WORK-AREA`.
 - Ukuran unggahan dibatasi 20 MB di aplikasi; default `StreamMaxLength` clamd
   (25 MB) sudah mencukupi.
 - Jangan jalankan dua container gateway dengan folder `data` yang sama
@@ -244,7 +256,9 @@ Kalau `engine` bukan `clamd`, jangan lanjut: lihat bagian Troubleshooting.
    Administrator.
 5. Di `/administrator`, buat user pegawai (role USER + departemen) dan user
    Dokumen Control. Sesuaikan departemen/tipe dokumen bila perlu; path share
-   masih bisa diubah di kartu **Path dokumen & workspace**.
+   masih bisa diubah di kartu **Path dokumen & workspace**, dan folder fisik di
+   kartu **Folder di server** (di Docker, mount dulu folder NAS seperti di
+   bagian 4).
 6. Buka `/doc-control` sebagai user Dokumen Control: pastikan antrean kosong
    dan penjelajah dokumen menampilkan isi `DOC-CONTROL`.
 7. Buka `/user` sebagai pegawai: unggah satu dokumen uji, setujui di
@@ -363,6 +377,7 @@ sudo docker compose up -d --build
 | Unggahan ditolak `422 virus_detected` | Memang terdeteksi. Lihat `scan_detail` di UI/audit untuk nama signature. Bersihkan file lalu unggah ulang. |
 | Gateway tidak pernah start, log menunggu `clamav` sehat | Start pertama mengunduh signature; tunggu 2-5 menit. Bila NAS tanpa internet, lihat bagian ClamAV offline di bawah. |
 | `Permission denied` saat menulis share | `user:` di compose tidak cocok dengan `id svc-editgw`, atau ACL share belum memberi Read/Write ke akun itu. Perbaiki ACL lalu `docker compose up -d`. |
+| Pemilih folder hanya menampilkan folder container (`/`, `/app`, `/data`), folder NAS tidak ada | Belum di-mount. Tambahkan bind mount folder NAS di `volumes:` compose (mis. `/volume1/PR-DATA:/nas/PR-DATA`), `docker compose up -d`, lalu pilih path di dalam container (`/nas/...`). Path host seperti `/volume1/...` tidak pernah terlihat dari container. |
 | `database is locked` | Ada dua container/instance memakai folder `data` yang sama. Hentikan salah satu. |
 | Port 8080 dipakai aplikasi lain | Ganti `ports` (mis. `"8090:8080"`) dan sesuaikan reverse proxy. |
 | Halaman terbuka tapi API error 401 | Sesi login kedaluwarsa; login ulang. Untuk uji API manual pakai header `Authorization: Bearer <token>` (bukan `X-Actor`). |

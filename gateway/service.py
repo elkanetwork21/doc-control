@@ -50,6 +50,20 @@ def normalize_smb_base(value):
     return text
 
 
+def container_mount_hint():
+    """Ingatkan soal bind mount saat gateway jalan di Docker.
+
+    Container hanya melihat folder yang di-mount, jadi path NAS di host
+    (mis. /volume1/PR-DATA/...) tidak akan ditemukan sebelum di-mount.
+    """
+    if not Path("/.dockerenv").exists():
+        return ""
+    return (" Gateway berjalan di Docker dan hanya melihat folder yang di-mount: "
+            "tambahkan bind mount di docker-compose.yml (mis. "
+            "/volume1/PR-DATA:/nas/PR-DATA), jalankan ulang container, lalu "
+            "pilih path di dalam container (/nas/PR-DATA/...).")
+
+
 def normalize_root_path(value):
     """Folder fisik di server: harus absolut, sudah ada, dan bisa ditulis.
 
@@ -72,7 +86,7 @@ def normalize_root_path(value):
         raise ApiError(
             400, "path_not_found",
             f"Folder tidak ditemukan di server: {resolved}. "
-            "Pastikan mount NAS sudah terpasang.")
+            "Pastikan mount NAS sudah terpasang." + container_mount_hint())
     if not os.access(resolved, os.W_OK):
         raise ApiError(
             400, "path_not_writable",
@@ -363,7 +377,8 @@ class Gateway:
         if not current.is_dir():
             raise ApiError(
                 400, "path_not_found",
-                f"Folder tidak ditemukan di server: {current}")
+                f"Folder tidak ditemukan di server: {current}" +
+                container_mount_hint())
 
         entries = []
         readable = True
@@ -404,6 +419,7 @@ class Gateway:
             ("/", "Root server"),
             ("/volume1", "volume1"),
             ("/volume2", "volume2"),
+            ("/nas", "nas (mount)"),
             ("/mnt", "mnt"),
             ("/media", "media"),
             ("/srv", "srv"),

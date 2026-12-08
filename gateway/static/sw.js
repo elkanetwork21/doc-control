@@ -1,7 +1,7 @@
 // Naikkan versi ini setiap kali file shell/aset berubah, supaya browser
 // membuang cache lama. Strategi aset sekarang network-first, jadi perubahan
 // tetap terlihat walau lupa menaikkan versi.
-const CACHE_NAME = 'editgw-v18';
+const CACHE_NAME = 'editgw-v19';
 const SHELL = [
   './',
   './login.html',
@@ -10,13 +10,13 @@ const SHELL = [
   './user',
   './doc-control',
   './administrator',
-  './assets/app.css?v=18',
-  './assets/app.js?v=18',
-  './assets/pwa-install.js?v=18',
-  './assets/setup.js?v=18',
-  './assets/user.js?v=18',
-  './assets/doc-control.js?v=18',
-  './assets/administrator.js?v=18',
+  './assets/app.css?v=19',
+  './assets/app.js?v=19',
+  './assets/pwa-install.js?v=19',
+  './assets/setup.js?v=19',
+  './assets/user.js?v=19',
+  './assets/doc-control.js?v=19',
+  './assets/administrator.js?v=19',
   './manifest.json',
   './icon-192.png',
   './icon-512.png'
