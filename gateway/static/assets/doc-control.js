@@ -21,7 +21,7 @@ const D = {
 
 async function load(quiet) {
   try {
-    const [pending, active, all, audit, newDocs, tokens, folders, tree, departments] = await Promise.all([
+    const [pending, active, all, audit, newDocs, tokens, folders, tree, departments, config] = await Promise.all([
       api("api/requests?scope=pending"),
       api("api/checkouts?scope=active"),
       api("api/requests?scope=all"),
@@ -31,6 +31,7 @@ async function load(quiet) {
       api("api/document-folders"),
       api("api/document-tree"),
       api("api/departments"),
+      api("api/config").catch(() => null),
     ]);
     D.pending = pending.requests || [];
     D.active = active.checkouts || [];
@@ -41,6 +42,7 @@ async function load(quiet) {
     D.folders = folders.folders || [];
     D.tree = tree || null;
     D.departments = departments.departments || [];
+    if (config && typeof config === "object") App.config = config;
     render();
   } catch (err) {
     if (!quiet) toast("Gagal memuat data: " + err.message, "err");

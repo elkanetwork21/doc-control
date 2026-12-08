@@ -184,7 +184,9 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | GET | `/api/setup/status` | - | status wizard + pemeriksaan database/folder/antivirus (publik) |
 | POST | `/api/setup` | - | `{username, display_name, password, work_smb_base?, doc_smb_base?}` — buat ADMIN pertama; `403 setup_locked` setelah selesai |
 | GET | `/api/config` | user | `work_smb_base` + `doc_smb_base` untuk path SMB di UI |
-| POST | `/api/settings` | ADMIN | `{doc_smb_base?, work_smb_base?}` — path share, langsung dipakai UI & installer |
+| GET | `/api/settings` | ADMIN | setelan path + folder fisik yang sedang aktif |
+| GET | `/api/settings/browse?path=` | ADMIN | daftar sub-folder server untuk pemilih folder (default: root) |
+| POST | `/api/settings` | ADMIN | `{doc_smb_base?, work_smb_base?, doc_root?, work_root?}` — path share & folder server |
 | GET | `/api/client/setup.cmd` | - | installer 1 file (`Pasang-EditGateway.cmd`), path WORK-AREA sudah di dalamnya |
 | GET | `/api/client/package` | - | zip helper `editgw://` (+ petunjuk pasang), versi manual |
 | GET | `/api/users` | - | daftar aktor demo (UI) |
@@ -392,6 +394,18 @@ Di kartu **Helper buka file** halaman `/administrator` ada dua kolom path:
   `400 invalid_path`. Trailing backslash dirapikan otomatis.
 - Path ini hanya dipakai untuk menampilkan/mengirim lokasi ke PC pegawai; tidak
   mengubah ACL share di NAS.
+
+Selain path SMB, kartu **Folder di server (mount NAS)** mengatur folder fisik
+`DOC-CONTROL` dan `WORK-AREA` yang dipakai gateway (`doc_root`/`work_root`).
+Folder harus sudah ada dan bisa ditulis proses gateway; perubahan langsung
+dipakai tanpa restart dan disimpan di database, jadi tetap berlaku saat gateway
+dijalankan ulang. Tombol **Pilih…** di tiap kolom membuka penjelajah folder
+server (`GET /api/settings/browse`) berisi sub-folder saja — file tidak
+ditampilkan — dengan tombol pintas `volume1`, `mnt`, `media`, dan folder yang
+sedang aktif, jadi path tidak perlu diketik panjang. Pindah ke NAS produksi cukup arahkan dua folder itu ke
+`/volume1/DOC-CONTROL` dan `/volume1/WORK-AREA` dari halaman IT. Kalau folder
+tersimpan belum ada saat start (mis. mount belum terpasang), gateway memakai
+folder default `--data-dir` dan menulis peringatan di log.
 
 Kalau Windows menampilkan *Windows protected your PC*: **More info** →
 **Run anyway**. Atau klik kanan file → Properties → centang **Unblock** → OK.

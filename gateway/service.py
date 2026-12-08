@@ -8,9 +8,11 @@ menang.
 import base64
 import hashlib
 import json
+import os
 import re
 import secrets
 import sqlite3
+from pathlib import Path
 
 from . import clock
 from .antivirus import (
@@ -26,6 +28,11 @@ DOC_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$")
 
 # Path share NAS: UNC \\NAS\SHARE[\sub] atau drive W:[\sub].
 SETTINGS_KEYS = ("doc_smb_base", "work_smb_base")
+# Folder fisik di server/mount NAS (bisa diubah IT, berlaku tanpa restart).
+ROOT_SETTINGS_KEYS = ("doc_root", "work_root")
+ALL_SETTINGS_KEYS = SETTINGS_KEYS + ROOT_SETTINGS_KEYS
+# Batas daftar folder pada pemilih folder halaman IT (sisanya ketik manual).
+BROWSE_MAX_ENTRIES = 300
 SMB_PATH_RE = re.compile(
     r'^(\\\\[^\\\s]+\\[^\\\s]+(\\[^\\/:*?"<>|]+)*'
     r'|[A-Za-z]:(\\[^\\/:*?"<>|]+)*)$')
@@ -41,6 +48,36 @@ def normalize_smb_base(value):
             400, "invalid_path",
             r'Path harus UNC (\\NAS\SHARE) atau drive (W:). Contoh: \\NAS\WORK-AREA')
     return text
+
+
+def normalize_root_path(value):
+    """Folder fisik di server: harus absolut, sudah ada, dan bisa ditulis.
+
+    Sengaja tidak membuat folder baru: kalau mount NAS belum terpasang,
+    mkdir diam-diam akan membuat folder lokal yang salah.
+    """
+    text = (value or "").strip()
+    if not text:
+        return ""
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        raise ApiError(
+            400, "invalid_path",
+            "Folder di server harus path absolut, mis. /volume1/DOC-CONTROL.")
+    try:
+        resolved = path.resolve()
+    except OSError:
+        raise ApiError(400, "invalid_path", f"Path tidak valid: {text}")
+    if not resolved.is_dir():
+        raise ApiError(
+            400, "path_not_found",
+            f"Folder tidak ditemukan di server: {resolved}. "
+            "Pastikan mount NAS sudah terpasang.")
+    if not os.access(resolved, os.W_OK):
+        raise ApiError(
+            400, "path_not_writable",
+            f"Folder tidak bisa ditulis proses gateway: {resolved}.")
+    return str(resolved)
 
 
 def new_token_plain():
@@ -242,7 +279,7 @@ class Gateway:
     # --------------------------------------------------------------- queries
     # ---------------------------------------------------------------- setelan
     def get_settings(self):
-        data = {key: "" for key in SETTINGS_KEYS}
+        data = {key: "" for key in ALL_SETTINGS_KEYS}
         for row in self.db.conn().execute("SELECT key, value FROM settings"):
             if row["key"] in data:
                 data[row["key"]] = row["value"]
@@ -252,16 +289,34 @@ class Gateway:
         return self.get_settings().get(key) or default
 
     def save_settings(self, actor_name, values):
-        """Hanya ADMIN/IT yang boleh mengubah path share."""
+        """Hanya ADMIN/IT yang boleh mengubah path share/folder server."""
         actor = self._actor(actor_name)
         self._need(actor, "ADMIN")
         clean = {}
         for key in SETTINGS_KEYS:
             if key in values:
                 clean[key] = normalize_smb_base(values.get(key))
+        for key in ROOT_SETTINGS_KEYS:
+            if key in values:
+                value = normalize_root_path(values.get(key))
+                if not value:
+                    raise ApiError(400, "invalid_path",
+                                   f"Folder {key} wajib diisi.")
+                clean[key] = value
         if not clean:
             raise ApiError(400, "invalid_body",
-                           "Kirim minimal satu dari: " + ", ".join(SETTINGS_KEYS) + ".")
+                           "Kirim minimal satu dari: " + ", ".join(ALL_SETTINGS_KEYS) + ".")
+
+        # DOC-CONTROL dan WORK-AREA harus terpisah: kalau salah satu berada di
+        # dalam yang lain, file kerja bisa ikut terbaca sebagai dokumen resmi.
+        doc = Path(clean.get("doc_root") or self.storage.doc_root).resolve()
+        work = Path(clean.get("work_root") or self.storage.work_root).resolve()
+        if doc == work or doc in work.parents or work in doc.parents:
+            raise ApiError(
+                400, "invalid_path",
+                "Folder DOC-CONTROL dan WORK-AREA harus terpisah "
+                "(tidak sama atau berada di dalam satu sama lain).")
+
         now = clock.iso(self.now())
         with self.db.write() as conn:
             for key, value in clean.items():
@@ -271,7 +326,125 @@ class Gateway:
                     " updated_at = excluded.updated_at", (key, value, now))
             self._audit(conn, actor["username"], "settings.update", "settings",
                         "paths", clean)
+        if any(key in clean for key in ROOT_SETTINGS_KEYS):
+            self.storage.set_roots(doc_root=clean.get("doc_root"),
+                                   work_root=clean.get("work_root"))
         return self.get_settings()
+
+    def settings_payload(self):
+        """Nilai setelan + folder fisik yang benar-benar dipakai saat ini."""
+        return {
+            "settings": self.get_settings(),
+            "paths": {
+                "doc_root": str(self.storage.doc_root),
+                "work_root": str(self.storage.work_root),
+            },
+        }
+
+    def browse_folders(self, actor_name, path_text):
+        """Daftar sub-folder untuk pemilih folder di halaman IT.
+
+        Hanya folder (file tidak ditampilkan) supaya IT bisa menelusuri mount
+        NAS tanpa mengetik path panjang. Hanya ADMIN yang boleh melihat isi
+        filesystem server.
+        """
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        text = (path_text or "").strip() or "/"
+        target = Path(text).expanduser()
+        if not target.is_absolute():
+            raise ApiError(
+                400, "invalid_path",
+                "Path folder harus absolut, mis. /volume1.")
+        try:
+            current = target.resolve()
+        except OSError:
+            raise ApiError(400, "invalid_path", f"Path tidak valid: {text}")
+        if not current.is_dir():
+            raise ApiError(
+                400, "path_not_found",
+                f"Folder tidak ditemukan di server: {current}")
+
+        entries = []
+        readable = True
+        try:
+            with os.scandir(current) as scan:
+                for item in scan:
+                    if item.name.startswith("."):
+                        continue
+                    try:
+                        if not item.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                    child = current / item.name
+                    entries.append({
+                        "name": item.name,
+                        "path": str(child),
+                        "writable": os.access(child, os.W_OK),
+                    })
+        except OSError:
+            readable = False
+        entries.sort(key=lambda entry: entry["name"].casefold())
+
+        return {
+            "path": str(current),
+            "parent": (str(current.parent)
+                       if current.parent != current else None),
+            "writable": os.access(current, os.W_OK),
+            "readable": readable,
+            "truncated": len(entries) > BROWSE_MAX_ENTRIES,
+            "entries": entries[:BROWSE_MAX_ENTRIES],
+            "shortcuts": self._browse_shortcuts(),
+        }
+
+    def _browse_shortcuts(self):
+        """Titik awal yang umum di NAS, supaya tidak perlu mengetik dari root."""
+        candidates = [
+            ("/", "Root server"),
+            ("/volume1", "volume1"),
+            ("/volume2", "volume2"),
+            ("/mnt", "mnt"),
+            ("/media", "media"),
+            ("/srv", "srv"),
+        ]
+        for key in ROOT_SETTINGS_KEYS:
+            value = str(getattr(self.storage, key))
+            candidates.append((value, value))
+        items, seen = [], set()
+        for raw, label in candidates:
+            try:
+                if not Path(raw).is_dir():
+                    continue
+                resolved = str(Path(raw).resolve())
+            except OSError:
+                continue
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            items.append({"label": label, "path": resolved})
+        return items
+
+    def apply_saved_roots(self):
+        """Pakai folder server yang disimpan IT saat gateway dijalankan ulang.
+
+        Return (applied, missing): folder yang berhasil dipakai dan nilai
+        setelan yang tidak ditemukan (mis. mount NAS belum terpasang).
+        """
+        settings = self.get_settings()
+        applied, missing = {}, []
+        for key in ROOT_SETTINGS_KEYS:
+            value = (settings.get(key) or "").strip()
+            if not value:
+                continue
+            if Path(value).is_dir():
+                applied[key] = value
+            else:
+                missing.append(value)
+        if applied:
+            self.storage.set_roots(doc_root=applied.get("doc_root"),
+                                   work_root=applied.get("work_root"))
+        return applied, missing
 
     # ----- TIPE DOKUMEN (diatur IT) ----------------------------------
     def list_document_types(self, actor_name, include_inactive=False):

@@ -57,6 +57,23 @@ class Storage:
                      self.conflicts_root, self.archive_root, self.staging_root):
             root.mkdir(parents=True, exist_ok=True)
 
+    def set_roots(self, doc_root=None, work_root=None):
+        """Ganti folder fisik saat gateway berjalan (disimpan dari halaman IT).
+
+        Path internal (versi/konflik/arsip/upload) tidak ikut pindah: area itu
+        tetap milik service di dekat database gateway.
+        """
+        changed = False
+        for attr, value in (("doc_root", doc_root), ("work_root", work_root)):
+            if not value:
+                continue
+            path = Path(value).resolve()
+            path.mkdir(parents=True, exist_ok=True)
+            if getattr(self, attr) != path:
+                setattr(self, attr, path)
+                changed = True
+        return changed
+
     # ----- DOC-CONTROL -------------------------------------------------
     def source_path(self, nas_path):
         path = _safe_join(self.doc_root, nas_path)

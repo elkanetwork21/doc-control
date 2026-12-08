@@ -252,9 +252,21 @@ class Api:
             "doc_smb_base": settings["doc_smb_base"] or None,
         }
 
+    @route("GET", r"^/api/settings$")
+    def get_settings(self, actor, body, params):
+        user = self.gateway._actor(actor)
+        self.gateway._need(user, "ADMIN")
+        return self.gateway.settings_payload()
+
     @route("POST", r"^/api/settings$")
     def save_settings(self, actor, body, params):
-        return {"settings": self.gateway.save_settings(actor, body)}
+        self.gateway.save_settings(actor, body)
+        return self.gateway.settings_payload()
+
+    @route("GET", r"^/api/settings/browse$")
+    def browse_folders(self, actor, body, params):
+        path = (params.get("path") or [""])[0]
+        return self.gateway.browse_folders(actor, path)
 
     @route("GET", r"^/api/client/package$")
     def client_package(self, actor, body, params):

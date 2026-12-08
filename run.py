@@ -54,6 +54,9 @@ def main():
     args = parser.parse_args()
 
     gateway = build_gateway(args.data_dir, args.token_ttl_hours)
+    # Folder yang pernah diubah IT dari halaman /administrator menang atas
+    # default --data-dir, supaya pindah ke NAS cukup dari UI lalu restart.
+    _applied_roots, missing_roots = gateway.apply_saved_roots()
     if args.init:
         try:
             created = seed_module.initialize(gateway)
@@ -74,6 +77,10 @@ def main():
     host, port = server.server_address
     print(f"Gateway jalan di http://{host}:{port}")
     print(f"Data dir     : {Path(args.data_dir).resolve()}")
+    print(f"DOC-CONTROL  : {gateway.storage.doc_root}")
+    print(f"WORK-AREA    : {gateway.storage.work_root}")
+    for path in missing_roots:
+        print(f"PERINGATAN   : folder dari setelan IT tidak ditemukan: {path}")
     print(f"Work area SMB: {args.smb_base or '(belum diatur, lihat --smb-base)'}")
     print("Actor demo   : budi (USER), sari (USER), dewi (DOC_CONTROL), it (ADMIN)")
     print("Autentikasi  : header X-Actor (POC). Produksi: sesi DSM/LDAP.")

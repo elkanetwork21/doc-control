@@ -481,6 +481,110 @@ class GatewayCase(unittest.TestCase):
         self.assertIsNone(self.call("GET", "/api/config", "budi")["work_smb_base"])
 
 
+    def test_19b_folder_server_diatur_dari_halaman_it(self):
+        # Hanya ADMIN/IT yang boleh melihat & mengubah folder fisik server.
+        status, _ = self.http("GET", "/api/settings", "budi")
+        self.assertEqual(status, 403)
+        status, _ = self.http("POST", "/api/settings", "dewi",
+                              {"doc_root": str(self.tmp)})
+        self.assertEqual(status, 403)
+
+        # Path relatif dan folder yang belum ada ditolak, bukan dibuat diam-diam.
+        status, payload = self.http("POST", "/api/settings", "it",
+                                    {"doc_root": "shares/DOC-CONTROL"})
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "invalid_path")
+        status, payload = self.http("POST", "/api/settings", "it",
+                                    {"doc_root": str(self.tmp / "tidak-ada")})
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "path_not_found")
+
+        # Folder baru (mis. mount NAS produksi) langsung dipakai tanpa restart.
+        new_doc = self.tmp / "nas" / "DOC-CONTROL"
+        new_work = self.tmp / "nas" / "WORK-AREA"
+        new_doc.mkdir(parents=True)
+        new_work.mkdir(parents=True)
+        saved = self.call("POST", "/api/settings", "it", {
+            "doc_root": str(new_doc),
+            "work_root": str(new_work),
+        })
+        self.assertEqual(saved["paths"]["doc_root"], str(new_doc.resolve()))
+        self.assertEqual(saved["paths"]["work_root"], str(new_work.resolve()))
+        self.assertEqual(self.gw.storage.doc_root, new_doc.resolve())
+        self.assertEqual(self.gw.storage.work_root, new_work.resolve())
+
+        current = self.call("GET", "/api/settings", "it")
+        self.assertEqual(current["settings"]["doc_root"], str(new_doc.resolve()))
+        self.assertEqual(current["paths"]["work_root"], str(new_work.resolve()))
+
+        # Folder kerja di dalam folder dokumen akan bercampur -> ditolak.
+        nested = new_doc / "WORK-AREA"
+        nested.mkdir()
+        status, payload = self.http("POST", "/api/settings", "it",
+                                    {"work_root": str(nested)})
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "invalid_path")
+
+        # Saat gateway dijalankan ulang, folder tersimpan dipakai lagi.
+        restarted = Gateway(
+            Database(self.db_path),
+            Storage(
+                doc_root=self.tmp / "shares" / "DOC-CONTROL",
+                work_root=self.tmp / "shares" / "WORK-AREA",
+                versions_root=self.tmp / "internal" / "versions",
+                conflicts_root=self.tmp / "internal" / "conflicts",
+                archive_root=self.tmp / "internal" / "archive",
+            ),
+            token_ttl_hours=24,
+        )
+        applied, missing = restarted.apply_saved_roots()
+        self.assertEqual(applied["doc_root"], str(new_doc.resolve()))
+        self.assertEqual(missing, [])
+        self.assertEqual(restarted.storage.work_root, new_work.resolve())
+
+    def test_19c_pemilih_folder_server(self):
+        # Isi filesystem server hanya boleh dilihat ADMIN.
+        status, _ = self.http("GET", "/api/settings/browse", "budi")
+        self.assertEqual(status, 403)
+        status, _ = self.http("GET", "/api/settings/browse", "dewi")
+        self.assertEqual(status, 403)
+
+        # Path relatif dan folder yang tidak ada ditolak dengan pesan jelas.
+        status, payload = self.http("GET", "/api/settings/browse?path=volume1", "it")
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "invalid_path")
+        missing = urllib.parse.quote(str(self.tmp / "tidak-ada"))
+        status, payload = self.http(
+            "GET", f"/api/settings/browse?path={missing}", "it")
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "path_not_found")
+
+        # Hanya folder yang tampil (tanpa file dan folder tersembunyi), urut nama.
+        base = self.tmp / "pilih"
+        (base / "WORK-AREA").mkdir(parents=True)
+        (base / "DOC-CONTROL").mkdir()
+        (base / ".cache").mkdir()
+        (base / "catatan.txt").write_text("x", encoding="utf-8")
+        listed = self.call(
+            "GET", f"/api/settings/browse?path={urllib.parse.quote(str(base))}", "it")
+        self.assertEqual(listed["path"], str(base.resolve()))
+        self.assertEqual(listed["parent"], str(base.resolve().parent))
+        self.assertTrue(listed["writable"])
+        self.assertTrue(listed["readable"])
+        self.assertFalse(listed["truncated"])
+        self.assertEqual([item["name"] for item in listed["entries"]],
+                         ["DOC-CONTROL", "WORK-AREA"])
+        self.assertEqual(listed["entries"][0]["path"],
+                         str((base / "DOC-CONTROL").resolve()))
+        self.assertTrue(listed["entries"][0]["writable"])
+        self.assertTrue(listed["shortcuts"])
+
+        # Tanpa parameter, pemilih mulai dari root server dan bisa dinavigasi.
+        root_listed = self.call("GET", "/api/settings/browse", "it")
+        self.assertTrue(Path(root_listed["path"]).is_absolute())
+        self.assertIsNone(root_listed["parent"])
+        self.assertIn("entries", root_listed)
+
     def test_20_dokumen_terbatas_per_departemen(self):
         budi_docs = self.call("GET", "/api/documents", "budi")["documents"]
         self.assertTrue(budi_docs)

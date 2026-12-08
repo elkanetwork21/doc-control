@@ -12,7 +12,7 @@
     document.write('<base href="' + base + '">');
   })();
 </script>
-<link rel="stylesheet" href="assets/app.css?v=16">
+<link rel="stylesheet" href="assets/app.css?v=18">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#2563eb">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -255,6 +255,39 @@
 
     <section class="card" data-view="setting">
       <div class="card-head">
+        <h2>Folder di server (mount NAS)</h2>
+        <span class="hint">langsung dipakai tanpa restart</span>
+      </div>
+      <div class="grid gap-3 md:grid-cols-2">
+        <div class="field mb-0">
+          <span id="docRootLabel">Folder DOC-CONTROL</span>
+          <div class="row">
+            <input id="docRootPath" type="text" autocomplete="off" placeholder="/volume1/DOC-CONTROL" aria-labelledby="docRootLabel">
+            <button class="btn sm" type="button" data-browse-root="docRootPath">Pilih…</button>
+          </div>
+        </div>
+        <div class="field mb-0">
+          <span id="workRootLabel">Folder WORK-AREA</span>
+          <div class="row">
+            <input id="workRootPath" type="text" autocomplete="off" placeholder="/volume1/WORK-AREA" aria-labelledby="workRootLabel">
+            <button class="btn sm" type="button" data-browse-root="workRootPath">Pilih…</button>
+          </div>
+        </div>
+      </div>
+      <div class="row mt-3">
+        <button class="btn primary" type="button" id="saveRoots">Simpan folder</button>
+        <span class="small muted">Aktif: <code class="mono" id="docRootActive">—</code> · <code class="mono" id="workRootActive">—</code></span>
+      </div>
+      <p class="small muted mt-2 min-h-[16px]" id="rootStatus">
+        Path fisik folder di server/mount NAS. Klik <b>Pilih…</b> untuk menelusuri folder
+        di server, atau ketik path-nya langsung. Folder harus sudah ada dan bisa ditulis
+        proses gateway; nilai ini disimpan di database dan dipakai lagi saat gateway
+        dijalankan ulang. Path SMB di atas tetap yang dikirim ke PC pegawai.
+      </p>
+    </section>
+
+    <section class="card" data-view="setting">
+      <div class="card-head">
         <h2>Helper buka file (PC pegawai)</h2>
         <span class="hint">satu file, dobel klik, terpasang</span>
         <span class="spacer"></span>
@@ -479,8 +512,8 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
 
 <dialog id="dlg"></dialog>
 
-<script src="assets/app.js?v=16"></script>
-<script src="assets/pwa-install.js?v=16"></script>
-<script src="assets/administrator.js?v=16"></script>
+<script src="assets/app.js?v=18"></script>
+<script src="assets/pwa-install.js?v=18"></script>
+<script src="assets/administrator.js?v=18"></script>
 </body>
 </html>

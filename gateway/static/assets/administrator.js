@@ -13,6 +13,9 @@ const A = {
   departments: [],
   dbTables: [],
   health: { ok: null, latency: null, at: null, error: null },
+  settings: null,
+  pathsDirty: false,
+  rootsDirty: false,
   reqStatus: "ALL",
   coStatus: "ALL",
   auditAction: "ALL",
@@ -32,6 +35,8 @@ async function load(quiet) {
       api("api/departments?include_inactive=1"),
       api("api/db/tables"),
       checkHealth(),
+      api("api/config").catch(() => null),
+      api("api/settings").catch(() => null),
     ]);
     A.users = results[0].users || [];
     A.docs = results[1].documents || [];
@@ -42,6 +47,12 @@ async function load(quiet) {
     A.types = results[6].document_types || [];
     A.departments = results[7].departments || [];
     A.dbTables = (results[8].tables || []);
+    if (results[10] && typeof results[10] === "object") {
+      App.config = results[10];
+    }
+    if (results[11] && typeof results[11] === "object") {
+      A.settings = results[11];
+    }
     render();
     populateDbTables();
     loadDbTable();
@@ -76,6 +87,7 @@ function render() {
   renderHealth();
   renderHelper();
   renderPaths();
+  renderRoots();
   renderUsers();
   renderDocs();
   renderTypes();
@@ -123,8 +135,10 @@ function renderHelper() {
   if (label) label.textContent = base;
 }
 
-// Isi kolom path dari server, tapi jangan menimpa yang sedang diketik.
+// Isi kolom path dari server, tapi jangan menimpa yang sedang diketik
+// atau yang belum disimpan (pathsDirty).
 function renderPaths() {
+  if (A.pathsDirty) return;
   const config = App.config || {};
   [
     ["docBase", config.doc_smb_base],
@@ -149,6 +163,7 @@ async function savePaths() {
       body: { doc_smb_base: doc, work_smb_base: work },
     });
     App.config = await api("api/config");
+    A.pathsDirty = false;
     renderHelper();
     renderPaths();
     status.textContent = "Tersimpan. Unduh ulang installer di kanan supaya PC pegawai memakai path baru.";
@@ -160,6 +175,179 @@ async function savePaths() {
   } finally {
     button.disabled = false;
   }
+}
+
+// Folder fisik di server: isi kolom dari setelan tersimpan, tampilkan folder
+// yang benar-benar aktif, dan jangan menimpa ketikan yang belum disimpan.
+function renderRoots() {
+  const paths = (A.settings && A.settings.paths) || {};
+  const activeDoc = document.getElementById("docRootActive");
+  if (activeDoc) activeDoc.textContent = paths.doc_root || "—";
+  const activeWork = document.getElementById("workRootActive");
+  if (activeWork) activeWork.textContent = paths.work_root || "—";
+  if (A.rootsDirty) return;
+  const saved = (A.settings && A.settings.settings) || {};
+  [
+    ["docRootPath", saved.doc_root],
+    ["workRootPath", saved.work_root],
+  ].forEach(([id, value]) => {
+    const input = document.getElementById(id);
+    if (!input || input === document.activeElement) return;
+    input.value = value || "";
+  });
+}
+
+async function saveRoots() {
+  const status = document.getElementById("rootStatus");
+  const button = document.getElementById("saveRoots");
+  const doc = document.getElementById("docRootPath").value.trim();
+  const work = document.getElementById("workRootPath").value.trim();
+  button.disabled = true;
+  status.textContent = "Menyimpan…";
+  try {
+    A.settings = await api("api/settings", {
+      method: "POST",
+      body: { doc_root: doc, work_root: work },
+    });
+    A.rootsDirty = false;
+    renderRoots();
+    status.textContent = "Tersimpan. Folder aktif: " + A.settings.paths.doc_root +
+      " dan " + A.settings.paths.work_root + ".";
+    toast("Folder server disimpan.");
+    await load(true);
+  } catch (err) {
+    status.textContent = "Gagal menyimpan: " + (err.message || err);
+    toast("Gagal menyimpan folder: " + err.message, "err");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* ----------------------------------------------- pemilih folder server
+   Browser tidak boleh membaca path absolut server, jadi penelusuran folder
+   dilakukan lewat API (khusus ADMIN): /api/settings/browse?path=...
+*/
+const FolderPicker = { targetId: null, path: null, dialog: null };
+
+function folderPickerDialog() {
+  if (FolderPicker.dialog) return FolderPicker.dialog;
+  const dlg = document.createElement("dialog");
+  dlg.className = "folder-picker";
+  dlg.innerHTML = `
+    <div class="folder-picker-head">
+      <div class="min-w-0">
+        <h3 id="folderPickerTitle">Pilih folder</h3>
+        <p class="small muted">Isi folder di server/mount NAS. Hanya folder yang ditampilkan.</p>
+      </div>
+      <span class="spacer"></span>
+      <button class="btn ghost sm" type="button" data-folder-close>Tutup</button>
+    </div>
+    <div class="folder-picker-body">
+      <div class="row">
+        <input id="folderPickerPath" type="text" autocomplete="off" spellcheck="false"
+               aria-label="Path folder" placeholder="/volume1">
+        <button class="btn sm" type="button" data-folder-go>Buka</button>
+      </div>
+      <div class="folder-picker-roots" id="folderPickerRoots"></div>
+      <div class="folder-picker-list" id="folderPickerList"></div>
+      <p class="small muted mb-0" id="folderPickerStatus"></p>
+    </div>
+    <div class="folder-picker-actions">
+      <span class="small muted" id="folderPickerWritable"></span>
+      <span class="spacer"></span>
+      <button class="btn ghost" type="button" data-folder-cancel>Batal</button>
+      <button class="btn primary" type="button" data-folder-pick>Pakai folder ini</button>
+    </div>`;
+  dlg.addEventListener("click", (event) => {
+    if (event.target === dlg) dlg.close();
+    const row = event.target.closest("[data-folder-path]");
+    if (row) loadPickerPath(row.getAttribute("data-folder-path"));
+  });
+  dlg.querySelector("[data-folder-close]").onclick = () => dlg.close();
+  dlg.querySelector("[data-folder-cancel]").onclick = () => dlg.close();
+  dlg.querySelector("[data-folder-go]").onclick = () => {
+    loadPickerPath(dlg.querySelector("#folderPickerPath").value.trim());
+  };
+  dlg.querySelector("#folderPickerPath").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    loadPickerPath(event.target.value.trim());
+  });
+  dlg.querySelector("[data-folder-pick]").onclick = () => {
+    const input = document.getElementById(FolderPicker.targetId);
+    if (!input || !FolderPicker.path) return;
+    input.value = FolderPicker.path;
+    A.rootsDirty = true;
+    dlg.close();
+    const status = document.getElementById("rootStatus");
+    if (status) status.textContent = "Folder dipilih: " + FolderPicker.path +
+      ". Klik Simpan folder untuk menerapkannya.";
+  };
+  document.body.appendChild(dlg);
+  FolderPicker.dialog = dlg;
+  return dlg;
+}
+
+function openFolderPicker(targetId) {
+  const dlg = folderPickerDialog();
+  const input = document.getElementById(targetId);
+  FolderPicker.targetId = targetId;
+  dlg.querySelector("#folderPickerTitle").textContent =
+    targetId === "docRootPath" ? "Pilih folder DOC-CONTROL" : "Pilih folder WORK-AREA";
+  const paths = (A.settings && A.settings.paths) || {};
+  const fallback = targetId === "docRootPath" ? paths.doc_root : paths.work_root;
+  const start = (input && input.value.trim()) || fallback || "";
+  dlg.querySelector("#folderPickerList").innerHTML = "";
+  dlg.querySelector("#folderPickerStatus").textContent = "";
+  dlg.querySelector("#folderPickerWritable").textContent = "";
+  dlg.showModal();
+  loadPickerPath(start);
+}
+
+async function loadPickerPath(path) {
+  const dlg = FolderPicker.dialog;
+  if (!dlg) return;
+  const list = dlg.querySelector("#folderPickerList");
+  const status = dlg.querySelector("#folderPickerStatus");
+  const previous = FolderPicker.path;
+  status.textContent = "Memuat…";
+  try {
+    const query = path ? "?path=" + encodeURIComponent(path) : "";
+    const data = await api("api/settings/browse" + query);
+    FolderPicker.path = data.path;
+    dlg.querySelector("#folderPickerPath").value = data.path;
+    dlg.querySelector("#folderPickerWritable").textContent =
+      data.writable ? "Gateway bisa menulis folder ini" : "Gateway tidak bisa menulis folder ini";
+    renderPicker(data);
+    status.textContent = data.truncated
+      ? "Daftar dipotong; ketik path tujuan langsung bila folder tidak terlihat."
+      : (data.readable ? "" : "Folder ini tidak bisa dibaca proses gateway.");
+  } catch (err) {
+    FolderPicker.path = previous;
+    dlg.querySelector("#folderPickerPath").value = path;
+    status.textContent = "Tidak bisa membuka folder: " + (err.message || err);
+    toast("Gagal membuka folder: " + (err.message || err), "err");
+  }
+}
+
+function renderPicker(data) {
+  const dlg = FolderPicker.dialog;
+  dlg.querySelector("#folderPickerRoots").innerHTML = (data.shortcuts || []).map((item) =>
+    `<button class="btn sm" type="button" data-folder-path="${esc(item.path)}">${esc(item.label)}</button>`).join("");
+
+  const rows = [];
+  if (data.parent) {
+    rows.push(`<button class="folder-picker-item" type="button" data-folder-path="${esc(data.parent)}" title="${esc(data.parent)}">
+      <span class="folder-picker-icon">↑</span><span class="truncate">.. (naik satu folder)</span></button>`);
+  }
+  (data.entries || []).forEach((entry) => {
+    rows.push(`<button class="folder-picker-item" type="button" data-folder-path="${esc(entry.path)}" title="${esc(entry.path)}">
+      <span class="folder-picker-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg></span><span class="truncate">${esc(entry.name)}</span>${entry.writable ? "" : '<span class="ro">read-only</span>'}</button>`);
+  });
+  if (!rows.length) {
+    rows.push('<div class="folder-picker-empty">Tidak ada sub-folder di sini.</div>');
+  }
+  dlg.querySelector("#folderPickerList").innerHTML = rows.join("");
 }
 
 /* ------------------------------------------------------------------ tables */
@@ -530,6 +718,23 @@ document.getElementById("recheckBtn").addEventListener("click", async () => {
 });
 
 document.getElementById("savePaths").addEventListener("click", savePaths);
+["docBase", "workBase"].forEach((id) => {
+  const input = document.getElementById(id);
+  if (input) {
+    input.addEventListener("input", () => { A.pathsDirty = true; });
+  }
+});
+
+document.getElementById("saveRoots").addEventListener("click", saveRoots);
+document.querySelectorAll("[data-browse-root]").forEach((button) => {
+  button.addEventListener("click", () => openFolderPicker(button.getAttribute("data-browse-root")));
+});
+["docRootPath", "workRootPath"].forEach((id) => {
+  const input = document.getElementById(id);
+  if (input) {
+    input.addEventListener("input", () => { A.rootsDirty = true; });
+  }
+});
 const addUserBtn = document.getElementById("addUserBtn");
 if (addUserBtn) {
   addUserBtn.addEventListener("click", () => openUserDialog());

@@ -16,18 +16,20 @@ const ACTIVE_REQUEST_STATUS = ["PENDING", "APPROVED"];
 
 async function load(quiet) {
   try {
-    const [documents, requests, checkouts, types, uploads] = await Promise.all([
+    const [documents, requests, checkouts, types, uploads, config] = await Promise.all([
       api("api/documents"),
       api("api/requests?scope=mine"),
       api("api/checkouts?scope=mine"),
       api("api/document-types"),
       api("api/new-documents?scope=mine"),
+      api("api/config").catch(() => null),
     ]);
     U.docs = documents.documents || [];
     U.requests = requests.requests || [];
     U.checkouts = checkouts.checkouts || [];
     U.types = types.document_types || [];
     U.uploads = uploads.requests || [];
+    if (config && typeof config === "object") App.config = config;
     render();
   } catch (err) {
     if (!quiet) toast("Gagal memuat data: " + err.message, "err");
