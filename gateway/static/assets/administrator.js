@@ -197,13 +197,22 @@ function renderRoots() {
   });
 }
 
+// Hasil sinkronisasi dokumen (file yang sudah ada di folder) untuk pesan status.
+function syncMessage(sync) {
+  if (!sync) return "";
+  if (sync.error) return " Sinkronisasi dokumen gagal: " + sync.error;
+  if (!sync.added) return " Semua file di folder sudah terdaftar sebagai dokumen.";
+  return " " + sync.added + " dokumen didaftarkan dari isi folder." +
+    (sync.truncated ? " Pemindaian dipotong; jalankan lagi untuk sisanya." : "");
+}
+
 async function saveRoots() {
   const status = document.getElementById("rootStatus");
   const button = document.getElementById("saveRoots");
   const doc = document.getElementById("docRootPath").value.trim();
   const work = document.getElementById("workRootPath").value.trim();
   button.disabled = true;
-  status.textContent = "Menyimpan…";
+  status.textContent = "Menyimpan dan mendaftarkan dokumen di folder…";
   try {
     A.settings = await api("api/settings", {
       method: "POST",
@@ -211,13 +220,38 @@ async function saveRoots() {
     });
     A.rootsDirty = false;
     renderRoots();
+    const sync = A.settings.sync;
     status.textContent = "Tersimpan. Folder aktif: " + A.settings.paths.doc_root +
-      " dan " + A.settings.paths.work_root + ".";
-    toast("Folder server disimpan.");
+      " dan " + A.settings.paths.work_root + "." + syncMessage(sync);
+    toast(sync && sync.added
+      ? sync.added + " dokumen didaftarkan dari folder."
+      : "Folder server disimpan.");
     await load(true);
   } catch (err) {
     status.textContent = "Gagal menyimpan: " + (err.message || err);
     toast("Gagal menyimpan folder: " + err.message, "err");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// File yang ditambahkan langsung di NAS setelah folder disimpan tidak muncul
+// di daftar dokumen sampai didaftarkan; tombol ini memindai folder lagi.
+async function syncDocuments() {
+  const status = document.getElementById("rootStatus");
+  const button = document.getElementById("syncDocs");
+  button.disabled = true;
+  status.textContent = "Memindai folder DOC-CONTROL…";
+  try {
+    const result = await api("api/documents/sync", { method: "POST", body: {} });
+    status.textContent = result.added
+      ? result.added + " dokumen didaftarkan dari " + result.root + "."
+      : "Semua file di " + result.root + " sudah terdaftar sebagai dokumen.";
+    toast(result.added ? result.added + " dokumen didaftarkan." : "Tidak ada dokumen baru.");
+    await load(true);
+  } catch (err) {
+    status.textContent = "Gagal memindai folder: " + (err.message || err);
+    toast("Gagal mendaftarkan dokumen: " + err.message, "err");
   } finally {
     button.disabled = false;
   }
@@ -728,6 +762,7 @@ document.getElementById("savePaths").addEventListener("click", savePaths);
 });
 
 document.getElementById("saveRoots").addEventListener("click", saveRoots);
+document.getElementById("syncDocs").addEventListener("click", syncDocuments);
 document.querySelectorAll("[data-browse-root]").forEach((button) => {
   button.addEventListener("click", () => openFolderPicker(button.getAttribute("data-browse-root")));
 });

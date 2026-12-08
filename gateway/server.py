@@ -260,8 +260,7 @@ class Api:
 
     @route("POST", r"^/api/settings$")
     def save_settings(self, actor, body, params):
-        self.gateway.save_settings(actor, body)
-        return self.gateway.settings_payload()
+        return self.gateway.save_settings(actor, body)
 
     @route("GET", r"^/api/settings/browse$")
     def browse_folders(self, actor, body, params):
@@ -337,6 +336,10 @@ class Api:
     def documents(self, actor, body, params):
         query = (params.get("q") or [""])[0]
         return {"documents": self.gateway.list_documents(actor, query)}
+
+    @route("POST", r"^/api/documents/sync$")
+    def sync_documents(self, actor, body, params):
+        return self.gateway.sync_documents(actor)
 
     @route("GET", r"^/api/requests$")
     def requests(self, actor, body, params):

@@ -343,7 +343,15 @@ class Gateway:
         if any(key in clean for key in ROOT_SETTINGS_KEYS):
             self.storage.set_roots(doc_root=clean.get("doc_root"),
                                    work_root=clean.get("work_root"))
-        return self.get_settings()
+        payload = self.settings_payload()
+        if "doc_root" in clean:
+            # Folder NAS yang dipilih biasanya sudah berisi dokumen. Daftarkan
+            # langsung supaya daftar dokumen tidak kosong sampai diunggah ulang.
+            try:
+                payload["sync"] = self.sync_documents(actor["username"])
+            except Exception as exc:  # folder tidak terbaca, dsb.
+                payload["sync"] = {"error": str(exc)}
+        return payload
 
     def settings_payload(self):
         """Nilai setelan + folder fisik yang benar-benar dipakai saat ini."""
@@ -353,6 +361,93 @@ class Gateway:
                 "doc_root": str(self.storage.doc_root),
                 "work_root": str(self.storage.work_root),
             },
+        }
+
+    # Batas file yang diperiksa sekali sinkron, supaya folder NAS yang sangat
+    # besar tidak membuat request menggantung.
+    SYNC_MAX_FILES = 2000
+
+    def sync_documents(self, actor_name):
+        """Daftarkan file yang sudah ada di folder DOC-CONTROL sebagai dokumen.
+
+        Folder NAS sering sudah berisi dokumen sebelum gateway dipasang. Tanpa
+        langkah ini file tersebut tidak muncul di daftar dokumen (tabel
+        documents masih kosong) sampai diunggah ulang lewat "Unggah dokumen
+        baru". Sinkronisasi membaca isi folder lalu membuat baris dokumen untuk
+        file yang belum terdaftar; dokumen yang sudah ada tidak diubah.
+
+        Departemen diambil dari nama folder level pertama bila cocok dengan
+        kode departemen (mis. FIN/laporan.xlsx -> FIN). File di root atau di
+        folder lain tetap terdaftar tanpa departemen, jadi hanya terlihat oleh
+        Dokumen Control/IT sampai departemennya diisi.
+        """
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        from .storage import sha256_file
+
+        root = self.storage.doc_root
+        known = {row["nas_path"] for row in
+                 self.db.conn().execute("SELECT nas_path FROM documents")}
+        departments = {row["code"].upper(): row["code"] for row in
+                       self.db.conn().execute("SELECT code FROM departments")}
+
+        found = []
+        truncated = False
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            for name in sorted(filenames):
+                # Lewati file tersembunyi dan file kunci sementara Office
+                # (~$laporan.docx) yang bukan dokumen sungguhan.
+                if name.startswith(".") or name.startswith("~$"):
+                    continue
+                path = Path(dirpath) / name
+                try:
+                    relative = path.relative_to(root).as_posix()
+                except ValueError:
+                    continue
+                if relative in known:
+                    continue
+                if len(found) >= self.SYNC_MAX_FILES:
+                    truncated = True
+                    break
+                try:
+                    file_hash = sha256_file(path)
+                except OSError:
+                    continue
+                first = relative.split("/", 1)[0] if "/" in relative else ""
+                found.append({
+                    "nas_path": relative,
+                    "department": departments.get(first.upper(), ""),
+                    "title": Path(name).stem or name,
+                    "hash": file_hash,
+                })
+            if truncated:
+                break
+
+        if found:
+            now = clock.iso(self.now())
+            with self.db.write() as conn:
+                for item in found:
+                    item["doc_code"] = self._generate_doc_code(item["department"])
+                    conn.execute(
+                        "INSERT INTO documents (doc_code, title, department,"
+                        " nas_path, current_hash, status, created_at)"
+                        " VALUES (?, ?, ?, ?, ?, 'AVAILABLE', ?)",
+                        (item["doc_code"], item["title"], item["department"],
+                         item["nas_path"], item["hash"], now))
+                self._audit(conn, actor["username"], "documents.synced",
+                            "document", str(root),
+                            {"root": str(root), "added": len(found),
+                             "truncated": truncated})
+
+        return {
+            "root": str(root),
+            "added": len(found),
+            "truncated": truncated,
+            "documents": [{"doc_code": item["doc_code"],
+                           "nas_path": item["nas_path"],
+                           "department": item["department"]}
+                          for item in found],
         }
 
     def browse_folders(self, actor_name, path_text):

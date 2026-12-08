@@ -276,6 +276,7 @@
       </div>
       <div class="row mt-3">
         <button class="btn primary" type="button" id="saveRoots">Simpan folder</button>
+        <button class="btn sm" type="button" id="syncDocs">Daftarkan dokumen di folder</button>
         <span class="small muted">Aktif: <code class="mono" id="docRootActive">—</code> · <code class="mono" id="workRootActive">—</code></span>
       </div>
       <p class="small muted mt-2 min-h-[16px]" id="rootStatus">
@@ -283,6 +284,11 @@
         di server, atau ketik path-nya langsung. Folder harus sudah ada dan bisa ditulis
         proses gateway; nilai ini disimpan di database dan dipakai lagi saat gateway
         dijalankan ulang. Path SMB di atas tetap yang dikirim ke PC pegawai.
+      </p>
+      <p class="small muted mt-1">
+        File yang sudah ada di folder DOC-CONTROL otomatis didaftarkan sebagai dokumen saat
+        folder disimpan, jadi tidak perlu diunggah ulang. Kalau file ditambahkan langsung di
+        NAS setelah itu, klik <b>Daftarkan dokumen di folder</b> untuk memindainya lagi.
       </p>
     </section>
 

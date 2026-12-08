@@ -186,12 +186,13 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | GET | `/api/config` | user | `work_smb_base` + `doc_smb_base` untuk path SMB di UI |
 | GET | `/api/settings` | ADMIN | setelan path + folder fisik yang sedang aktif |
 | GET | `/api/settings/browse?path=` | ADMIN | daftar sub-folder server untuk pemilih folder (default: root) |
-| POST | `/api/settings` | ADMIN | `{doc_smb_base?, work_smb_base?, doc_root?, work_root?}` — path share & folder server |
+| POST | `/api/settings` | ADMIN | `{doc_smb_base?, work_smb_base?, doc_root?, work_root?}` — path share & folder server; mengisi `doc_root` ikut mendaftarkan file yang sudah ada (`sync`) |
 | GET | `/api/client/setup.cmd` | - | installer 1 file (`Pasang-EditGateway.cmd`), path WORK-AREA sudah di dalamnya |
 | GET | `/api/client/package` | - | zip helper `editgw://` (+ petunjuk pasang), versi manual |
 | GET | `/api/users` | - | daftar aktor demo (UI) |
 | POST | `/api/me/password` | user | `{current_password, new_password}` — ganti password sendiri |
 | GET | `/api/documents?q=` | user | daftar dokumen + status + hash (difilter per departemen untuk USER) |
+| POST | `/api/documents/sync` | DC/ADMIN | daftarkan file di folder DOC-CONTROL yang belum terdaftar sebagai dokumen |
 | GET | `/api/departments?include_inactive=1` | user | daftar departemen |
 | POST | `/api/departments` | ADMIN | `{code, name}` |
 | POST | `/api/departments/:id/update` | ADMIN | `{code?, name?, active?}` — ganti kode ikut cascade |
@@ -407,6 +408,17 @@ cukup arahkan dua folder itu ke `/volume1/DOC-CONTROL` dan
 `/volume1/WORK-AREA` dari halaman IT. Kalau folder tersimpan belum ada saat
 start (mis. mount belum terpasang), gateway memakai folder default `--data-dir`
 dan menulis peringatan di log.
+
+Folder yang dipilih biasanya sudah berisi dokumen. Saat **Simpan folder**, isi
+folder DOC-CONTROL langsung dipindai dan file yang belum terdaftar dibuatkan
+baris dokumen (`documents`), jadi muncul di daftar dokumen tanpa perlu diunggah
+ulang. Departemen diambil dari nama folder level pertama bila cocok dengan kode
+departemen (`FIN/laporan.xlsx` → `FIN`); file di root atau folder lain tetap
+terdaftar tanpa departemen sehingga hanya terlihat oleh Dokumen Control/IT.
+Dokumen yang sudah ada tidak diubah, file tersembunyi dan file kunci Office
+(`~$...`) dilewati, dan satu kali pindai dibatasi 2000 file. Untuk file yang
+ditambahkan langsung di NAS setelahnya, klik **Daftarkan dokumen di folder**
+(`POST /api/documents/sync`).
 
 Saat gateway jalan di Docker, penjelajah folder hanya menampilkan folder yang
 sudah di-mount ke container — bukan seluruh filesystem NAS. Untuk memakai folder
