@@ -29,6 +29,29 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+# Synology menyimpan metadata file sebagai alternate data stream. Saat share
+# dibaca lewat SMB, stream itu muncul sebagai file terpisah di samping file
+# aslinya ("laporan.xlsx@SynoEAStream"), dan folder "@eaDir" berisi thumbnail.
+# Keduanya bukan dokumen, jadi tidak boleh ikut terdaftar/disalin.
+NAS_STREAM_SUFFIXES = ("@SynoEAStream", "@SynoResource", "@SynoEAHistory")
+
+
+def strip_nas_stream(name):
+    """Nama tanpa akhiran stream metadata Synology; kosong bila bukan stream."""
+    text = str(name or "")
+    lowered = text.lower()
+    for suffix in NAS_STREAM_SUFFIXES:
+        if lowered.endswith(suffix.lower()):
+            return text[: -len(suffix)]
+    return ""
+
+
+def is_nas_metadata(name):
+    """True untuk file/folder metadata NAS (stream Synology, @eaDir)."""
+    text = str(name or "").strip()
+    return bool(strip_nas_stream(text)) or text.lower() == "@eadir"
+
+
 def _safe_join(root, relative):
     """Cegah path traversal: hasil resolve harus tetap di dalam root."""
     root = Path(root).resolve()

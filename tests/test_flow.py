@@ -900,6 +900,61 @@ class GatewayCase(unittest.TestCase):
         full = self.call("GET", "/api/document-tree", "dewi")
         self.assertIn("hr", [item["name"] for item in full["children"]])
 
+    def test_34_file_metadata_synology_tidak_jadi_dokumen(self):
+        # Synology menyimpan metadata sebagai alternate data stream, dan saat
+        # share dibaca lewat SMB stream itu muncul sebagai file terpisah
+        # ("laporan.xlsx@SynoEAStream") di samping file aslinya. Folder
+        # "@eaDir" berisi thumbnail. Dulu keduanya ikut tersinkron, sehingga
+        # sesi edit menyalin file metadata dan "Buka file" di Word/Excel gagal.
+        target = self.storage.doc_root / "finance" / "2. LAPORAN"
+        target.mkdir(parents=True, exist_ok=True)
+        name = "FR-FIN-007 Form Pengajuan Budget.xlsx"
+        relative = "finance/2. LAPORAN/" + name
+        (target / (name + "@SynoEAStream")).write_bytes(b"metadata nas")
+        thumbs = target / "@eaDir"
+        thumbs.mkdir()
+        (thumbs / "SYNOPHOTO_THUMB.jpg").write_bytes(b"thumb")
+
+        # Baris lama yang terlanjur terdaftar dari file metadata.
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO documents (doc_code, title, department, nas_path,"
+                " current_hash, status, created_at)"
+                " VALUES ('DC-FIN-777', ?, 'FIN', ?, 'hash-lama',"
+                " 'AVAILABLE', ?)",
+                (Path(name).stem, relative + "@SynoEAStream",
+                 clock.iso(self.gw.now())))
+
+        # Tanpa file aslinya, stream tidak didaftarkan sebagai dokumen baru.
+        synced = self.call("POST", "/api/documents/sync", "dewi")
+        self.assertFalse(any("@SynoEAStream" in d["nas_path"]
+                             for d in synced["documents"]))
+        self.assertFalse(any("@eaDir" in d["nas_path"]
+                             for d in synced["documents"]))
+
+        # Begitu file aslinya ada, sinkron memindahkan dokumen ke file itu.
+        (target / name).write_bytes(b"isi workbook asli")
+        synced = self.call("POST", "/api/documents/sync", "dewi")
+        self.assertEqual(synced["repaired"], 1)
+        docs = [d for d in self.call("GET", "/api/documents", "dewi")["documents"]
+                if d["title"] == Path(name).stem]
+        self.assertEqual(len(docs), 1)
+        self.assertEqual(docs[0]["doc_code"], "DC-FIN-777")
+        with sqlite3.connect(self.db_path) as conn:
+            repaired = conn.execute(
+                "SELECT nas_path FROM documents WHERE doc_code = 'DC-FIN-777'"
+            ).fetchone()[0]
+        self.assertEqual(repaired, relative)
+
+        # Path yang dipakai sesi edit dan tampilan folder bersih dari stream.
+        status, _, body = self.raw(
+            "/api/doc-file?path=" + urllib.parse.quote(relative), "dewi")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"isi workbook asli")
+        tree = json.dumps(self.call("GET", "/api/document-tree", "dewi"))
+        self.assertNotIn("@SynoEAStream", tree)
+        self.assertNotIn("@eaDir", tree)
+
     def test_31_upload_masuk_folder_departemen_dan_jenis(self):
         self.use_fake_scanner(0)
         created = self.upload_document()

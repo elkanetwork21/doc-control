@@ -18,6 +18,7 @@ from . import clock
 from .antivirus import (
     STATUS_INFECTED, STATUS_UNAVAILABLE, AntivirusScanner)
 from .errors import ApiError, StorageError
+from .storage import is_nas_metadata, strip_nas_stream
 
 TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # tanpa I, O, 0, 1
 MAX_DURATION_HOURS = 168.0
@@ -488,6 +489,32 @@ class Gateway:
         root = self.storage.doc_root
         known = {row["nas_path"]: row for row in
                  self.db.conn().execute("SELECT * FROM documents").fetchall()}
+
+        # Dokumen lama bisa saja terdaftar dari file metadata Synology
+        # ("laporan.xlsx@SynoEAStream"). Isinya metadata NAS, bukan workbook,
+        # sehingga Word/Excel menolak membukanya. Arahkan kembali ke file
+        # aslinya kalau ada; bila file aslinya sudah terdaftar, baris metadata
+        # itu hanya duplikat.
+        repaired = []
+        duplicates = []
+        for relative in list(known):
+            real = strip_nas_stream(relative)
+            if not real or real == relative:
+                continue
+            row = known.pop(relative)
+            if real in known:
+                duplicates.append(row)
+                continue
+            try:
+                real_hash = (sha256_file(root / real)
+                             if (root / real).is_file() else "")
+            except OSError:
+                real_hash = ""
+            if not real_hash:
+                known[relative] = row
+                continue
+            repaired.append((real, real_hash, row["id"]))
+            known[real] = row
         departments = self.db.conn().execute(
             "SELECT * FROM departments").fetchall()
         by_path, by_name = self._department_index(departments)
@@ -499,7 +526,8 @@ class Gateway:
         taken = {row["code"] for row in departments}
         try:
             top_level = sorted((p for p in root.iterdir()
-                                if p.is_dir() and not p.name.startswith(".")),
+                                if p.is_dir() and not p.name.startswith(".")
+                                and not is_nas_metadata(p.name)),
                                key=lambda p: p.name.casefold())
         except OSError as exc:
             raise ApiError(400, "path_not_found",
@@ -518,7 +546,8 @@ class Gateway:
         truncated = False
         folder_updates = {}
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith(".")
+                                 and not is_nas_metadata(d))
             relative_dir = Path(dirpath).relative_to(root).as_posix()
             if relative_dir == ".":
                 relative_dir = ""
@@ -535,6 +564,8 @@ class Gateway:
                 # Lewati file tersembunyi dan file kunci sementara Office
                 # (~$laporan.docx) yang bukan dokumen sungguhan.
                 if name.startswith(".") or name.startswith("~$"):
+                    continue
+                if is_nas_metadata(name):
                     continue
                 path = Path(dirpath) / name
                 try:
@@ -576,7 +607,7 @@ class Gateway:
         folder_updates = {code: path for code, path in folder_updates.items()
                           if code in missing_folders}
 
-        if found or planned or updated or folder_updates:
+        if found or planned or updated or folder_updates or repaired or duplicates:
             now = clock.iso(self.now())
             with self.db.write() as conn:
                 for department in planned:
@@ -605,6 +636,25 @@ class Gateway:
                     conn.execute(
                         "UPDATE departments SET folder = ? WHERE code = ?"
                         " AND (folder IS NULL OR folder = '')", (folder, code))
+                for relative, real_hash, doc_id in repaired:
+                    conn.execute(
+                        "UPDATE documents SET nas_path = ?, current_hash = ?"
+                        " WHERE id = ?", (relative, real_hash, doc_id))
+                    self._audit(conn, actor["username"], "document.stream_repaired",
+                                "document", str(doc_id), {"nas_path": relative})
+                for row in duplicates:
+                    # Jangan hapus kalau masih dirujuk permintaan/checkout lama.
+                    in_use = conn.execute(
+                        "SELECT 1 FROM checkouts WHERE document_id = ?"
+                        " UNION ALL SELECT 1 FROM requests WHERE document_id = ?"
+                        " LIMIT 1", (row["id"], row["id"])).fetchone()
+                    if in_use:
+                        continue
+                    conn.execute("DELETE FROM documents WHERE id = ?",
+                                 (row["id"],))
+                    self._audit(conn, actor["username"], "document.stream_removed",
+                                "document", str(row["id"]),
+                                {"nas_path": row["nas_path"]})
                 self._audit(conn, actor["username"], "documents.synced",
                             "document", str(root),
                             {"root": str(root), "added": len(found),
@@ -618,6 +668,7 @@ class Gateway:
             "updated": len(updated),
             "truncated": truncated,
             "departments": planned,
+            "repaired": len(repaired),
             "documents": [{"doc_code": item["doc_code"],
                            "nas_path": item["nas_path"],
                            "department": item["department"]}
@@ -1197,6 +1248,10 @@ class Gateway:
             except OSError:
                 return children
             for p in entries:
+                # File metadata Synology (@SynoEAStream, @eaDir) bukan dokumen,
+                # jadi tidak ditampilkan walau tidak tersembunyi.
+                if is_nas_metadata(p.name):
+                    continue
                 if hidden and (p.name.startswith(".") or
                                p.name.startswith("~$")):
                     continue
