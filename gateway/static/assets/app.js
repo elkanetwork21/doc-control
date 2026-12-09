@@ -396,12 +396,28 @@ function previewTypeFromName(name) {
 }
 
 function previewOfficeExt(filename, type) {
-  const ext = (String(filename || "").toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1];
-  if (ext === "docx" || ext === "xlsx" || ext === "xls") return ext;
+  // Content-Type dari server lebih dipercaya daripada nama file: nama bisa
+  // berisi karakter khusus atau ekstensi yang tidak cocok dengan isinya.
   if (type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") return "docx";
   if (type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") return "xlsx";
   if (type === "application/vnd.ms-excel") return "xls";
+  const ext = (String(filename || "").toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1];
+  if (ext === "docx" || ext === "xlsx" || ext === "xls") return ext;
   return "";
+}
+
+// FileReader dipakai bila Blob.arrayBuffer() belum ada (browser lama di PC
+// pegawai), supaya pratinjau Word/Excel tetap jalan.
+function readArrayBuffer(source) {
+  if (source && typeof source.arrayBuffer === "function") {
+    return source.arrayBuffer();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error("File tidak bisa dibaca."));
+    reader.readAsArrayBuffer(source);
+  });
 }
 
 async function paintOfficePreview(opts, ext) {
@@ -411,7 +427,7 @@ async function paintOfficePreview(opts, ext) {
   if (ext === "docx") {
     if (!window.mammoth) throw new Error("Library pratinjau Word belum termuat.");
     const result = await window.mammoth.convertToHtml(
-      { arrayBuffer: await source.arrayBuffer() });
+      { arrayBuffer: await readArrayBuffer(source) });
     body.innerHTML = `<article class="preview-office">` +
       (result.value || '<p class="muted small">Dokumen kosong.</p>') +
       `</article>`;
@@ -419,8 +435,8 @@ async function paintOfficePreview(opts, ext) {
   }
   if (ext === "xlsx" || ext === "xls") {
     if (!window.XLSX) throw new Error("Library pratinjau Excel belum termuat.");
-    const workbook = window.XLSX.read(new Uint8Array(await source.arrayBuffer()),
-      { type: "array" });
+    const workbook = window.XLSX.read(
+      new Uint8Array(await readArrayBuffer(source)), { type: "array" });
     body.innerHTML = workbook.SheetNames.map((name) => {
       const table = window.XLSX.utils.sheet_to_html(workbook.Sheets[name],
         { editable: false });

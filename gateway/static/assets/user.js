@@ -10,6 +10,9 @@ const U = {
   query: "",
   types: [],
   uploads: [],
+  view: "list",
+  tree: null,
+  expanded: new Set(),
 };
 
 const ACTIVE_REQUEST_STATUS = ["PENDING", "APPROVED"];
@@ -30,6 +33,7 @@ async function load(quiet) {
     U.types = types.document_types || [];
     U.uploads = uploads.requests || [];
     if (config && typeof config === "object") App.config = config;
+    U.tree = null; // status dokumen bisa berubah; muat ulang saat tampilan folder
     render();
   } catch (err) {
     if (!quiet) toast("Gagal memuat data: " + err.message, "err");
@@ -39,6 +43,7 @@ async function load(quiet) {
 function render() {
   renderKpis();
   renderDocs();
+  renderDocView();
   renderSessions();
   renderHistory();
   renderUploadForm();
@@ -132,6 +137,93 @@ function renderDocs() {
       `<td class="right">${action}</td>` +
       "</tr>";
   }).join("");
+}
+
+/* ------------------------------------------- tampilan folder (seperti NAS)
+   Daftar dokumen di atas hanya berisi file terdaftar. Tampilan folder memakai
+   /api/document-tree supaya susunan folder di NAS ikut terlihat; pegawai
+   hanya menerima folder departemennya sendiri dari server.
+*/
+function renderDocView() {
+  const view = U.view || "list";
+  document.querySelectorAll("#docViews button").forEach((btn) => {
+    btn.classList.toggle("is-on", btn.getAttribute("data-doc-view") === view);
+  });
+  const table = document.getElementById("docTableWrap");
+  if (table) table.classList.toggle("hidden", view !== "list");
+  const tree = document.getElementById("docTree");
+  if (tree) tree.classList.toggle("hidden", view !== "folder");
+  if (view === "folder") loadTree();
+}
+
+async function loadTree(force) {
+  const box = document.getElementById("docTree");
+  if (!box) return;
+  if (U.tree && !force) { renderTree(); return; }
+  box.innerHTML = '<div class="empty">Memuat folder…</div>';
+  try {
+    U.tree = await api("api/document-tree");
+    renderTree();
+  } catch (err) {
+    box.innerHTML = '<div class="empty">Gagal memuat folder: ' +
+      esc(err.message || err) + "</div>";
+  }
+}
+
+function renderTree() {
+  const box = document.getElementById("docTree");
+  if (!box) return;
+  if (!U.tree) { box.innerHTML = '<div class="empty">Memuat folder…</div>'; return; }
+  const children = (U.tree.children || []).map((child) =>
+    renderTreeNode(child, child.name)).join("");
+  const rootName = U.tree.name || "Dokumen";
+  box.innerHTML = `<div class="ft-node" data-path="">` +
+    `<div class="ft-folder ft-row"><span class="ft-icon">${folderIcon}</span>` +
+    `<span>${esc(rootName)}</span>` +
+    `<span class="ft-meta">${(U.tree.children || []).length} item</span></div>` +
+    `<div class="ft-children">${children || '<div class="muted small">Folder masih kosong.</div>'}</div>` +
+    "</div>";
+}
+
+const folderIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>';
+const fileIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path></svg>';
+
+function fmtSize(bytes) {
+  if (bytes === undefined || bytes === null) return "";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+function renderTreeNode(node, path) {
+  if (node.type === "file") {
+    let actions;
+    if (node.doc_code) {
+      actions = `<span class="ft-actions">` +
+        `<button class="btn link" type="button" data-preview-doc="${esc(node.doc_code)}">Pratinjau</button>` +
+        (node.status === "AVAILABLE"
+          ? `<button class="btn link" type="button" data-request="${esc(node.doc_code)}">Minta edit</button>`
+          : badge(node.status)) + `</span>`;
+    } else {
+      actions = '<span class="ft-actions"><span class="ft-meta">belum terdaftar</span></span>';
+    }
+    const meta = `<span class="ft-meta">` +
+      (node.doc_code ? esc(node.doc_code) + " · " : "") +
+      `${esc(fmtSize(node.size))}</span>`;
+    return `<div class="ft-file"><div class="ft-row"><span class="ft-icon">${fileIcon}</span>` +
+      `<span>${esc(node.name)}</span>${meta}${actions}</div></div>`;
+  }
+  const expanded = U.expanded.has(path);
+  const childrenHtml = (node.children || []).map((child) =>
+    renderTreeNode(child, path + "/" + child.name)).join("");
+  const chevron = '<svg class="' + (expanded ? "is-open" : "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>';
+  return `<div class="ft-node" data-path="${esc(path)}">` +
+    `<div class="ft-folder ft-row" data-user-toggle="${esc(path)}">` +
+    `<span class="ft-toggle">${chevron}</span>` +
+    `<span class="ft-icon">${folderIcon}</span><span>${esc(node.name)}</span>` +
+    `<span class="ft-meta">${(node.children || []).length} item</span></div>` +
+    (expanded ? `<div class="ft-children">${childrenHtml || '<div class="muted small">kosong</div>'}</div>` : "") +
+    "</div>";
 }
 
 function requestEdit(docCode) {
@@ -607,6 +699,36 @@ document.getElementById("docRows").addEventListener("click", (event) => {
     openPreviewFromUrl(
       "api/documents/" + encodeURIComponent(code) + "/preview",
       doc.title || code);
+  }
+});
+
+document.getElementById("docViews").addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-doc-view]");
+  if (!btn) return;
+  U.view = btn.getAttribute("data-doc-view");
+  renderDocView();
+});
+
+// Tampilan folder: folder diklik untuk buka/tutup, file memakai aksi yang sama
+// dengan daftar (Pratinjau / Minta edit) bila sudah terdaftar sebagai dokumen.
+document.getElementById("docTree").addEventListener("click", (event) => {
+  const requestBtn = event.target.closest("button[data-request]");
+  if (requestBtn) { requestEdit(requestBtn.getAttribute("data-request")); return; }
+  const previewBtn = event.target.closest("button[data-preview-doc]");
+  if (previewBtn) {
+    const code = previewBtn.getAttribute("data-preview-doc");
+    const doc = U.docs.find((item) => item.doc_code === code) || {};
+    openPreviewFromUrl(
+      "api/documents/" + encodeURIComponent(code) + "/preview",
+      doc.title || code);
+    return;
+  }
+  const toggle = event.target.closest("[data-user-toggle]");
+  if (toggle) {
+    const path = toggle.getAttribute("data-user-toggle");
+    if (U.expanded.has(path)) U.expanded.delete(path);
+    else U.expanded.add(path);
+    renderTree();
   }
 });
 

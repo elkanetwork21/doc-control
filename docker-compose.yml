@@ -23,15 +23,12 @@ services:
     volumes:
       # POC lokal: semua state di ./data
       - ./data:/data
-      # Folder NAS di luar /data harus di-mount dulu supaya muncul di pemilih
-      # folder halaman IT (container tidak melihat filesystem host). Mount
-      # induknya sekali, lalu pilih sub-folder dari UI:
-      # - /volume1/PR-DATA:/nas/PR-DATA    → pilih /nas/PR-DATA/PUBLIC/...
-      # - /volume1:/nas                    → seluruh volume1
-      # Di NAS, ganti dengan bind ke share asli:
-      # - /volume1/DOC-CONTROL:/data/shares/DOC-CONTROL
-      # - /volume1/WORK-AREA:/data/shares/WORK-AREA
-      # - /volume1/docker/edit-gateway:/data
+      # Volume NAS di-mount SEKALI (induknya), bukan per folder. Setelah itu
+      # semua perubahan folder dilakukan IT lewat halaman /administrator →
+      # pemilih folder (/nas/...), tanpa mengedit file ini atau restart.
+      # Di mesin tanpa /volume1 Docker membuat folder kosong; untuk POC lokal
+      # baris ini tidak dipakai.
+      - /volume1:/nas
     healthcheck:
       test: ["CMD", "python3", "-c",
              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3)"]

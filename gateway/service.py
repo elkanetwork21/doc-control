@@ -1153,9 +1153,38 @@ class Gateway:
         return folders
 
     def list_doc_tree(self, actor_name):
+        """Hirarki folder DOC-CONTROL apa adanya, termasuk foldernya.
+
+        Dokumen Control dan IT melihat seluruh root. Pegawai hanya melihat
+        folder departemennya sendiri (folder level pertama yang terdaftar di
+        kolom `folder`), jadi struktur yang tampil sama dengan yang mereka
+        lihat di NAS tanpa membuka departemen lain.
+        """
         actor = self._actor(actor_name)
-        self._need(actor, "DOC_CONTROL", "ADMIN")
+        self._need(actor, "USER", "DOC_CONTROL", "ADMIN")
         root = self.storage.doc_root
+        department = None
+        base = ""
+        hidden = False
+        if actor["role"] == "USER":
+            own = self._department_of(actor)
+            if not own:
+                return {"name": "DOC-CONTROL", "type": "folder", "path": "",
+                        "department": None, "children": []}
+            department = self.db.conn().execute(
+                "SELECT * FROM departments WHERE code = ?", (own,)).fetchone()
+            if department is None:
+                return {"name": "DOC-CONTROL", "type": "folder", "path": "",
+                        "department": own, "children": []}
+            try:
+                base = self._normalize_department_folder(department["folder"])
+            except ApiError:
+                base = ""
+            if not base:
+                base = (self._find_department_folder(department)
+                        or self._folder_part(department["name"]) or own)
+            hidden = True
+        start = (root / base) if base else root
         registered = {}
         for row in self.db.conn().execute("SELECT * FROM documents").fetchall():
             registered[row["nas_path"]] = row
@@ -1168,6 +1197,9 @@ class Gateway:
             except OSError:
                 return children
             for p in entries:
+                if hidden and (p.name.startswith(".") or
+                               p.name.startswith("~$")):
+                    continue
                 r = (rel + "/" + p.name) if rel else p.name
                 if p.is_dir():
                     children.append({
@@ -1175,17 +1207,29 @@ class Gateway:
                         "children": scan(p, r),
                     })
                 else:
+                    try:
+                        size = p.stat().st_size
+                    except OSError:
+                        size = None
                     info = {"name": p.name, "type": "file", "path": r,
-                            "size": p.stat().st_size}
-                    d = registered.get(r)
+                            "size": size}
+                    d = registered.get((base + "/" + r) if base else r)
                     if d is not None:
                         info["doc_code"] = d["doc_code"]
                         info["status"] = d["status"]
                     children.append(info)
             return children
 
-        return {"name": root.name or "DOC-CONTROL", "type": "folder",
-                "path": "", "children": scan(root, "")}
+        if not start.is_dir():
+            return {"name": base.replace("/", " - ") or "DOC-CONTROL",
+                    "type": "folder", "path": "", "department": (
+                        department["code"] if department is not None else None),
+                    "children": []}
+        return {"name": start.name or "DOC-CONTROL", "type": "folder",
+                "path": "",
+                "department": (department["code"] if department is not None
+                               else None),
+                "children": scan(start, "")}
 
     # ------------------------------------------------- penjelajah dokumen
     @staticmethod

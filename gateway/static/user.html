@@ -12,7 +12,7 @@
     document.write('<base href="' + base + '">');
   })();
 </script>
-<link rel="stylesheet" href="assets/app.css?v=20">
+<link rel="stylesheet" href="assets/app.css?v=21">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#2563eb">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -112,8 +112,13 @@
           <button type="button" data-filter="AVAILABLE">Tersedia <span id="cAvailable">0</span></button>
           <button type="button" data-filter="CHECKED_OUT">Diedit <span id="cLocked">0</span></button>
         </div>
+        <span class="spacer"></span>
+        <div class="seg" id="docViews" aria-label="Tampilan dokumen">
+          <button type="button" data-doc-view="list" class="is-on">Daftar</button>
+          <button type="button" data-doc-view="folder">Folder</button>
+        </div>
       </div>
-      <div class="table-wrap">
+      <div class="table-wrap" id="docTableWrap">
         <table>
           <thead>
             <tr><th>Dokumen</th><th class="hidden sm:table-cell">Divisi</th><th>Status</th><th class="right">Aksi</th></tr>
@@ -121,6 +126,7 @@
           <tbody id="docRows"></tbody>
         </table>
       </div>
+      <div id="docTree" class="file-tree hidden"></div>
     </section>
 
     <div class="grid-sesi" data-view="sesi">
@@ -278,10 +284,10 @@
 
 <dialog id="dlg"></dialog>
 
-<script src="assets/vendor/mammoth.browser.min.js?v=20"></script>
-<script src="assets/vendor/xlsx.full.min.js?v=20"></script>
-<script src="assets/app.js?v=20"></script>
-<script src="assets/pwa-install.js?v=20"></script>
-<script src="assets/user.js?v=20"></script>
+<script src="assets/vendor/mammoth.browser.min.js?v=21"></script>
+<script src="assets/vendor/xlsx.full.min.js?v=21"></script>
+<script src="assets/app.js?v=21"></script>
+<script src="assets/pwa-install.js?v=21"></script>
+<script src="assets/user.js?v=21"></script>
 </body>
 </html>

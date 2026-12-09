@@ -14,7 +14,7 @@ import traceback
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from . import seed as setup_seed
 from .errors import ApiError
@@ -54,6 +54,42 @@ OFFICE_PREVIEW_TYPES = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/vnd.ms-excel",
 }
+
+# Tipe ditentukan dari ekstensi lebih dulu, baru dari mimetypes. Di sebagian
+# sistem (dan NAS tertentu) database mimetypes tidak mengenal DOCX/XLSX,
+# sehingga tanpa pemetaan ini file valid ditolak sebagai format tak didukung.
+PREVIEW_EXTENSION_TYPES = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".txt": "text/plain",
+    ".csv": "text/csv",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xls": "application/vnd.ms-excel",
+}
+
+
+def content_disposition(disposition, filename):
+    """Header filename yang aman untuk nama file non-ASCII.
+
+    ``http.server`` mengirim header sebagai Latin-1, jadi nama seperti
+    "Rekap — Q1.xlsx" dulu membuat respons gagal total. Fallback ASCII dipakai
+    untuk klien lama, sedangkan nama aslinya dikirim lewat ``filename*``
+    (RFC 5987) yang sudah dipahami parser di UI.
+    """
+    name = re.sub(r'[\r\n"\\]', "_", filename or "file") or "file"
+    try:
+        name.encode("ascii")
+        return f'{disposition}; filename="{name}"'
+    except UnicodeEncodeError:
+        fallback = name.encode("ascii", "replace").decode("ascii").replace("?", "_")
+        return (f'{disposition}; filename="{fallback}"; '
+                f"filename*=UTF-8''{quote(name, safe='')}")
 
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -454,7 +490,8 @@ class Api:
     def doc_file(self, actor, body, params):
         path = (params.get("path") or [""])[0]
         absolute = self.gateway.doc_file(actor, path)
-        content_type = (mimetypes.guess_type(absolute.name)[0]
+        content_type = (PREVIEW_EXTENSION_TYPES.get(absolute.suffix.lower())
+                        or mimetypes.guess_type(absolute.name)[0]
                         or "application/octet-stream")
         inline = (content_type == "application/pdf"
                   or content_type.startswith("image/")
@@ -468,7 +505,8 @@ class Api:
 
     def _preview_response(self, absolute):
         """Kirim file sebagai pratinjau inline; tolak format yang tidak aman."""
-        content_type = (mimetypes.guess_type(absolute.name)[0]
+        content_type = (PREVIEW_EXTENSION_TYPES.get(absolute.suffix.lower())
+                        or mimetypes.guess_type(absolute.name)[0]
                         or "application/octet-stream")
         if content_type in OFFICE_PREVIEW_TYPES:
             try:
@@ -614,7 +652,8 @@ def make_handler(api):
             self.send_header("Content-Type", payload.content_type)
             self.send_header("Content-Length", str(len(payload.data)))
             self.send_header("Content-Disposition",
-                             f'{payload.disposition}; filename="{payload.filename}"')
+                             content_disposition(payload.disposition,
+                                                 payload.filename))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()

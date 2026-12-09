@@ -835,6 +835,71 @@ class GatewayCase(unittest.TestCase):
         again = self.call("POST", "/api/documents/sync", "dewi")
         self.assertEqual(again["added"], 0)
 
+    def test_33_pratinjau_nama_file_non_ascii(self):
+        # Nama dokumen asli sering memakai karakter di luar Latin-1 (mis. “–”).
+        # Header Content-Disposition dulu gagal dikirim untuk nama seperti ini,
+        # sehingga pratinjau DOCX/XLSX berakhir 500 walau PDF (nama ASCII) jalan.
+        cases = [
+            ("sop/sop-operasional-gudang.docx", "SOP – Gudang (revisi).docx",
+             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            ("finance/laporan-bulanan.xlsx", "Rekap — Q1.xlsx",
+             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        ]
+        for origin, name, content_type in cases:
+            target = self.storage.doc_root / "sop" / name if origin.startswith("sop/")\
+                else self.storage.doc_root / "finance" / name
+            target.write_bytes((self.storage.doc_root / origin).read_bytes())
+            synced = self.call("POST", "/api/documents/sync", "dewi")
+            code = next(item["doc_code"] for item in synced["documents"]
+                        if item["nas_path"].endswith(name))
+
+            status, headers, body = self.raw(
+                f"/api/documents/{code}/preview", "dewi")
+            self.assertEqual(status, 200, name)
+            self.assertEqual(headers.get_content_type(), content_type, name)
+            disposition = headers.get("Content-Disposition", "")
+            self.assertIn("filename*=UTF-8''", disposition, name)
+            self.assertEqual(body, target.read_bytes(), name)
+
+            # Tombol Buka (attachment) memakai header yang sama, jadi ikut aman.
+            status, headers, body = self.raw(
+                "/api/doc-file?path=" + urllib.parse.quote(
+                    str(target.relative_to(self.storage.doc_root))), "dewi")
+            self.assertEqual(status, 200, name)
+            self.assertEqual(body, target.read_bytes(), name)
+
+    def test_32_tree_folder_mengikuti_struktur_nas(self):
+        # Folder jenis dokumen dan file yang belum terdaftar, seperti di NAS.
+        target = self.storage.doc_root / "finance" / "2. LAPORAN"
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "rekap-baru.xlsx").write_bytes(b"isi")
+        (target / "~$rekap-baru.xlsx").write_bytes(b"file kunci office")
+        (self.storage.doc_root / "finance" / ".hidden").write_bytes(b"x")
+
+        # Pegawai: folder departemennya sendiri, lengkap dengan subfolder.
+        employee = self.call("GET", "/api/document-tree", "budi")
+        self.assertEqual(employee["department"], "FIN")
+        self.assertEqual(employee["name"], "finance")
+        names = [item["name"] for item in employee["children"]]
+        self.assertIn("2. LAPORAN", names)
+        self.assertNotIn(".hidden", names)
+
+        folder = next(item for item in employee["children"]
+                      if item["type"] == "folder")
+        files = {item["name"]: item for item in folder["children"]}
+        self.assertIn("rekap-baru.xlsx", files)
+        self.assertNotIn("~$rekap-baru.xlsx", files)
+        self.assertNotIn("doc_code", files["rekap-baru.xlsx"])
+
+        # Dokumen terdaftar tetap membawa kode + status untuk tombol aksi.
+        self.assertTrue(any(item.get("doc_code") == "DC-FIN-002"
+                            for item in employee["children"]))
+        self.assertNotIn("form-pengajuan-cuti", json.dumps(employee))
+
+        # Dokumen Control melihat seluruh root, termasuk departemen lain.
+        full = self.call("GET", "/api/document-tree", "dewi")
+        self.assertIn("hr", [item["name"] for item in full["children"]])
+
     def test_31_upload_masuk_folder_departemen_dan_jenis(self):
         self.use_fake_scanner(0)
         created = self.upload_document()

@@ -38,6 +38,10 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
 - Penjelajah dokumen untuk Dokumen Control: buka file (PDF/gambar/Office
   tampil di tab), buat folder, ganti nama folder/file, dan pindah file antar
   folder. Path dokumen di database ikut diperbarui.
+- **Tampilan folder untuk pegawai**: di halaman Dokumen ada pilihan
+  **Daftar / Folder**. Tampilan Folder mengikuti susunan folder DOC-CONTROL di
+  NAS (folder ikut tampil, bukan hanya file), dan server hanya mengirim folder
+  departemen pegawai itu sendiri — file di luar departemennya tidak terlihat.
 - **Pratinjau dokumen di browser** tanpa unduh: PDF, gambar (PNG/JPG/GIF/WebP),
   teks (TXT/CSV), serta Word (DOCX) dan Excel (XLSX/XLS) terbuka di modal di
   halaman pegawai (daftar dokumen + unggahan), Dokumen Control (antrean,
@@ -52,7 +56,7 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
   path jaringan → ringkasan) dengan pemeriksaan database, folder, dan antivirus.
   Muncul otomatis pada instalasi baru, terkunci setelah selesai, dan pengaturan
   lanjutan tetap di halaman Administrator.
-- Skrip demo + 41 test (end-to-end + unit pemindai virus + setup wizard).
+- Skrip demo + 47 test (end-to-end + unit pemindai virus + setup wizard).
 
 ## Coba cepat
 
@@ -194,6 +198,7 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | GET | `/api/users` | - | daftar aktor demo (UI) |
 | POST | `/api/me/password` | user | `{current_password, new_password}` — ganti password sendiri |
 | GET | `/api/documents?q=` | user | daftar dokumen + status + hash (difilter per departemen untuk USER) |
+| GET | `/api/document-tree` | user | hirarki folder DOC-CONTROL beserta file (folder ikut tampil); USER hanya folder departemennya |
 | POST | `/api/documents/sync` | DC/ADMIN | daftarkan file di folder DOC-CONTROL yang belum terdaftar sebagai dokumen |
 | GET | `/api/departments?include_inactive=1` | user | daftar departemen |
 | POST | `/api/departments` | ADMIN | `{code, name, folder?}` — `folder` relatif di DOC-CONTROL (mis. `FINANCE`) |
@@ -435,20 +440,18 @@ yang ditambahkan langsung di NAS setelahnya, klik **Daftarkan dokumen di folder*
 disimpan di `<folder departemen>/<jenis dokumen>/`; folder jenis dokumen yang
 sudah ada dipakai ulang, termasuk bila namanya berpenomoran (`2. LAPORAN`).
 
-Saat gateway jalan di Docker, penjelajah folder hanya menampilkan folder yang
-sudah di-mount ke container — bukan seluruh filesystem NAS. Untuk memakai folder
-lain (mis. `PR-DATA/PUBLIC/11. SISTEM/DOKUMEN`), tambahkan bind mount di
-`docker-compose.yml` lalu jalankan ulang container:
+Saat gateway jalan di Docker, container hanya melihat folder yang di-mount —
+karena itu `docker-compose.yml` memount **induk volume sekali** (`/volume1:/nas`),
+bukan tiap folder dokumen. Semua folder di bawah volume itu lalu muncul di
+pemilih folder halaman IT sebagai `/nas/...` (mis.
+`/nas/PR-DATA/PUBLIC/11. SISTEM/DOKUMEN`). IT cukup memilih foldernya di
+halaman IT dan menekan **Simpan folder**; mengganti folder, pindah ke share
+lain, atau menambah folder baru tidak perlu mengedit `docker-compose.yml`
+maupun restart container. `DOC-CONTROL` dan `WORK-AREA` tetap harus dua folder
+terpisah (tidak sama atau saling bersarang).
 
-```yaml
-    volumes:
-      - ./data:/data
-      - /volume1/PR-DATA:/nas/PR-DATA
-```
-
-Setelah itu folder tersebut muncul sebagai `/nas/PR-DATA/...` di pemilih folder,
-dan path itulah yang disimpan sebagai `doc_root`. `DOC-CONTROL` dan `WORK-AREA`
-tetap harus dua folder terpisah (tidak sama atau saling bersarang).
+Kalau kebijakan keamanan mengharuskan mount per share, bind mount kedua share
+saja; pemilih folder tetap dipakai untuk path yang terlihat container.
 
 Kalau Windows menampilkan *Windows protected your PC*: **More info** →
 **Run anyway**. Atau klik kanan file → Properties → centang **Unblock** → OK.
@@ -564,10 +567,10 @@ Start pertama mengunduh basis signature (~300 MB, 2-5 menit) ke volume
 `clamav-db`. Tanpa Docker, pasang ClamAV di host lalu jalankan gateway dengan
 `DOCGW_AV_MODE=clamd`; untuk demo cepat boleh `DOCGW_AV_MODE=off`.
 
-Di Container Manager, ganti mount `./data` dengan bind ke dua share asli
-(contohnya ada sebagai komentar di `docker-compose.yml`), lalu jalankan proses
-sebagai UID yang punya ACL RW hanya di kedua share itu. Panduan lengkapnya:
-**[docs/INSTALL-NAS.md](docs/INSTALL-NAS.md)**.
+Di Container Manager, mount induk volume NAS (`/volume1:/nas`) dan folder data
+sekali, jalankan proses sebagai UID yang punya ACL RW hanya di kedua share itu,
+lalu pilih folder `DOC-CONTROL`/`WORK-AREA` dari halaman IT. Contoh compose
+lengkapnya ada di **[docs/INSTALL-NAS.md](docs/INSTALL-NAS.md)**.
 
 ## Yang sengaja belum ada (jangan dikira sudah aman)
 
@@ -588,7 +591,7 @@ sebagai UID yang punya ACL RW hanya di kedua share itu. Panduan lengkapnya:
 
 ## Catatan pengujian di mesin ini
 
-- `python3 -m unittest discover -s tests -v` → **41 test lulus** (termasuk
+- `python3 -m unittest discover -s tests -v` → **47 test lulus** (termasuk
   pemindaian upload: bersih, terinfeksi, pemindai tidak tersedia, inisialisasi
   akun admin produksi tanpa data demo, serta pratinjau: inline PDF, isolasi
   departemen, file staging, traversal, dan format yang ditolak).
