@@ -35,14 +35,15 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
   upload.
 - Ganti password sendiri dari halaman pegawai; admin wajib mengisi password
   dan departemen saat menambah pengguna.
-- Penjelajah dokumen untuk Dokumen Control: buka file (PDF/gambar tampil di
-  tab, Office diunduh), buat folder, ganti nama folder/file, dan pindah file
-  antar folder. Path dokumen di database ikut diperbarui.
+- Penjelajah dokumen untuk Dokumen Control: buka file (PDF/gambar/Office
+  tampil di tab), buat folder, ganti nama folder/file, dan pindah file antar
+  folder. Path dokumen di database ikut diperbarui.
 - **Pratinjau dokumen di browser** tanpa unduh: PDF, gambar (PNG/JPG/GIF/WebP),
-  dan teks (TXT/CSV) terbuka di modal di halaman pegawai (daftar dokumen +
-  unggahan), Dokumen Control (antrean, dokumen baru, penjelajah), dan IT.
-  Format Office (DOCX/XLSX/PPTX) menampilkan fallback “gunakan Buka/unduh”
-  karena browser tidak bisa merendernya secara native.
+  teks (TXT/CSV), serta Word (DOCX) dan Excel (XLSX/XLS) terbuka di modal di
+  halaman pegawai (daftar dokumen + unggahan), Dokumen Control (antrean,
+  dokumen baru, penjelajah), dan IT. DOCX dirender oleh mammoth.js dan
+  XLSX/XLS oleh SheetJS yang di-vendor lokal di `assets/vendor/`.
+  Format lama seperti DOC/PPTX tetap menampilkan fallback “gunakan Buka/unduh”.
 - **Pemindaian antivirus (ClamAV)** sebelum dokumen baru masuk antrean: file
   terinfeksi langsung dibuang dari staging, ditolak `422 virus_detected`, dan
   dicatat di audit. Hasil pindai (bersih/skipped/tidak tersedia) tampil di UI.
@@ -198,7 +199,7 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | POST | `/api/departments` | ADMIN | `{code, name, folder?}` — `folder` relatif di DOC-CONTROL (mis. `FINANCE`) |
 | POST | `/api/departments/:id/update` | ADMIN | `{code?, name?, folder?, active?}` — ganti kode ikut cascade |
 | POST | `/api/documents/upload` | user | `{filename, content_base64, doc_type_id, title?, reason?}` — dipindai virus dulu; `422 virus_detected` / `503 antivirus_unavailable` |
-| GET | `/api/documents/:doc_code/preview` | user/DC/ADMIN | pratinjau inline; USER hanya dokumen departemennya; `415 preview_unsupported` untuk format non-preview |
+| GET | `/api/documents/:doc_code/preview` | user/DC/ADMIN | pratinjau inline (PDF/gambar/teks/DOCX/XLSX/XLS); USER hanya dokumen departemennya; `415 preview_unsupported` untuk format lain |
 | GET | `/api/new-documents/:id/preview` | pemilik/DC/ADMIN | pratinjau file unggahan yang masih menunggu tinjauan |
 | GET | `/api/doc-preview?path=` | DC/ADMIN | pratinjau file di penjelajah (termasuk file belum terdaftar) |
 | GET | `/api/new-documents?scope=mine\|pending\|all` | user / DC | antrean dokumen baru + hasil pindai |
@@ -309,8 +310,12 @@ Kalau Samba mati (sandbox tanpa systemd), jalankan `smbd -D`; konfigurasinya
 ## Pratinjau dokumen di browser
 
 Tombol **Pratinjau** membuka modal yang merender file langsung di browser tanpa
-mengunduh: PDF lewat penampil PDF bawaan, gambar raster, serta teks/CSV (512 KB
-pertama). Tombol **Buka di tab baru** tersedia dari modal.
+mengunduh: PDF lewat penampil PDF bawaan, gambar raster, teks/CSV (512 KB
+pertama), Word (DOCX), dan Excel (XLSX/XLS). DOCX diubah ke HTML oleh
+mammoth.js; XLSX/XLS dirender per sheet oleh SheetJS. Kedua library di-vendor
+lokal (`assets/vendor/mammoth.browser.min.js` dan
+`assets/vendor/xlsx.full.min.js`) supaya tetap jalan tanpa internet di NAS.
+Tombol **Buka di tab baru** tersedia dari modal.
 
 - Halaman pegawai: kolom **Pratinjau** di daftar dokumen, di daftar unggahan
   (pending memakai file staging, approved memakai dokumen resmi), dan pratinjau
@@ -322,9 +327,11 @@ pertama). Tombol **Buka di tab baru** tersedia dari modal.
   departemennya sendiri (`403`), pemilik unggahan/DC/IT untuk file staging, dan
   penjelajah hanya untuk DC/IT. File di `/api/doc-file` dan pratinjau dikirim
   dengan `X-Content-Type-Options: nosniff`.
-- Format yang tidak didukung (DOCX/XLSX/PPTX, HTML, SVG) sengaja tidak dirender:
-  server membalas `415 preview_unsupported` dan UI menampilkan fallback agar
-  tidak ada konten aktif yang jalan di origin aplikasi.
+- DOCX/XLSX/XLS dikirim inline apa adanya lalu dirender di sisi klien; tidak
+  pernah dimasukkan sebagai HTML ke origin aplikasi. Format lain yang tidak
+  didukung (DOC/PPTX, HTML, SVG) dibalas `415 preview_unsupported` dan UI
+  menampilkan fallback agar tidak ada konten aktif yang jalan di origin
+  aplikasi.
 
 ## Pemindaian antivirus (ClamAV)
 
