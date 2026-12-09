@@ -47,6 +47,14 @@ PREVIEW_TYPES = {
     "text/plain", "text/csv",
 }
 
+# File Office dikirim apa adanya (inline) lalu dirender di browser oleh
+# mammoth.js (DOCX) dan SheetJS (XLSX/XLS). Isinya tidak dieksekusi browser.
+OFFICE_PREVIEW_TYPES = {
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel",
+}
+
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -462,6 +470,12 @@ class Api:
         """Kirim file sebagai pratinjau inline; tolak format yang tidak aman."""
         content_type = (mimetypes.guess_type(absolute.name)[0]
                         or "application/octet-stream")
+        if content_type in OFFICE_PREVIEW_TYPES:
+            try:
+                data = absolute.read_bytes()
+            except OSError:
+                raise ApiError(404, "not_found", "File tidak bisa dibaca.")
+            return DownloadResponse(absolute.name, data, content_type, "inline")
         if content_type not in PREVIEW_TYPES:
             raise ApiError(
                 415, "preview_unsupported",
@@ -572,7 +586,8 @@ def make_handler(api):
 
         def _asset(self, path: str):
             rel = path[len("/assets/"):]
-            if not rel or "/" in rel or "\\" in rel or rel.startswith("."):
+            if (not rel or "\\" in rel or rel.startswith(".")
+                    or any(part.startswith(".") for part in rel.split("/"))):
                 raise ApiError(404, "not_found", "Aset tidak ada.")
             candidate = (assets_root / rel).resolve()
             if assets_root not in candidate.parents or not candidate.is_file():

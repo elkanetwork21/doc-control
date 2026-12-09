@@ -341,9 +341,19 @@ function previewFallback(title, message) {
       </svg>
       <strong>${esc(title || "File")}</strong>
       <p class="small muted">${esc(message || "Pratinjau tidak tersedia.")}</p>
-      <p class="small muted">PDF, gambar (PNG/JPG/GIF/WebP), dan teks (TXT/CSV)
-        bisa dipratinjau langsung di browser.</p>
+      <p class="small muted">PDF, Word (DOCX), Excel (XLSX/XLS), gambar
+        (PNG/JPG/GIF/WebP), dan teks (TXT/CSV) bisa dipratinjau langsung di browser.</p>
     </div>`;
+}
+
+function previewFilenameFromDisposition(header) {
+  const value = String(header || "");
+  const star = value.match(/filename\*=(?:UTF-8'')?["']?([^"';]+)/i);
+  if (star) {
+    try { return decodeURIComponent(star[1]); } catch (err) { return star[1]; }
+  }
+  const plain = value.match(/filename="?([^";]+)"?/i);
+  return plain ? plain[1].trim() : "";
 }
 
 async function previewBlobPayload(url) {
@@ -367,6 +377,8 @@ async function previewBlobPayload(url) {
   return {
     blob: await response.blob(),
     type: (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase(),
+    filename: previewFilenameFromDisposition(
+      response.headers.get("Content-Disposition")),
   };
 }
 
@@ -376,8 +388,47 @@ function previewTypeFromName(name) {
     pdf: "application/pdf", txt: "text/plain", csv: "text/csv",
     png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
     gif: "image/gif", webp: "image/webp", bmp: "image/bmp",
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    xls: "application/vnd.ms-excel",
   };
   return ext ? (map[ext[1]] || "") : "";
+}
+
+function previewOfficeExt(filename, type) {
+  const ext = (String(filename || "").toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1];
+  if (ext === "docx" || ext === "xlsx" || ext === "xls") return ext;
+  if (type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") return "docx";
+  if (type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") return "xlsx";
+  if (type === "application/vnd.ms-excel") return "xls";
+  return "";
+}
+
+async function paintOfficePreview(opts, ext) {
+  const body = $("previewBody");
+  const source = opts.blob || opts.file;
+  if (!source) throw new Error("File pratinjau tidak tersedia.");
+  if (ext === "docx") {
+    if (!window.mammoth) throw new Error("Library pratinjau Word belum termuat.");
+    const result = await window.mammoth.convertToHtml(
+      { arrayBuffer: await source.arrayBuffer() });
+    body.innerHTML = `<article class="preview-office">` +
+      (result.value || '<p class="muted small">Dokumen kosong.</p>') +
+      `</article>`;
+    return true;
+  }
+  if (ext === "xlsx" || ext === "xls") {
+    if (!window.XLSX) throw new Error("Library pratinjau Excel belum termuat.");
+    const workbook = window.XLSX.read(new Uint8Array(await source.arrayBuffer()),
+      { type: "array" });
+    body.innerHTML = workbook.SheetNames.map((name) => {
+      const table = window.XLSX.utils.sheet_to_html(workbook.Sheets[name],
+        { editable: false });
+      return `<section class="preview-sheet"><h4>${esc(name)}</h4>${table}</section>`;
+    }).join("") || '<p class="muted small">Workbook kosong.</p>';
+    return true;
+  }
+  return false;
 }
 
 async function paintPreview(opts) {
@@ -408,6 +459,8 @@ async function paintPreview(opts) {
       `</div>`;
     return;
   }
+  const officeExt = previewOfficeExt(opts.filename || opts.title, type);
+  if (officeExt && await paintOfficePreview(opts, officeExt)) return;
   body.innerHTML = previewFallback(opts.title, "Format file ini tidak bisa dipratinjau di browser.");
 }
 
@@ -418,11 +471,13 @@ async function openPreviewFromUrl(url, title) {
   PreviewState.url = null;
   if (!dlg.open) dlg.showModal();
   try {
-    const { blob, type } = await previewBlobPayload(url);
+    const { blob, type, filename } = await previewBlobPayload(url);
     const objectUrl = URL.createObjectURL(blob);
     setPreviewObjectUrl(objectUrl);
     previewHeader(title, (type || "file") + " · " + fmtBytes(blob.size), objectUrl);
-    await paintPreview({ title: title, type: type, blob: blob, url: objectUrl });
+    await paintPreview({
+      title: title, filename: filename, type: type, blob: blob, url: objectUrl,
+    });
   } catch (err) {
     previewHeader(title, "", "");
     $("previewBody").innerHTML = previewFallback(
@@ -438,7 +493,7 @@ function openPreviewFromFile(file) {
   setPreviewObjectUrl(objectUrl);
   previewHeader(file.name, (type || "file") + " · " + fmtBytes(file.size), objectUrl);
   if (!dlg.open) dlg.showModal();
-  paintPreview({ title: file.name, type: type, file: file, url: objectUrl })
+  paintPreview({ title: file.name, filename: file.name, type: type, file: file, url: objectUrl })
     .catch((err) => {
       $("previewBody").innerHTML = previewFallback(file.name, err.message);
     });

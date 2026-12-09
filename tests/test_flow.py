@@ -901,14 +901,35 @@ class GatewayCase(unittest.TestCase):
         self.assertEqual(
             body, (self.storage.doc_root / "hr/form-pengajuan-cuti.pdf").read_bytes())
 
-        # Format Office tidak dipratinjau (415), bukan dikirim sebagai HTML.
+        # Format Office dikirim apa adanya (inline) untuk dirender browser
+        # oleh mammoth.js (DOCX) dan SheetJS (XLSX/XLS).
+        status, headers, body = self.raw(
+            "/api/documents/DC-FIN-002/preview", "budi")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            headers.get_content_type(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.assertIn("inline", headers.get("Content-Disposition", ""))
+        self.assertEqual(
+            body, (self.storage.doc_root / "finance/laporan-bulanan.xlsx").read_bytes())
+
+        status, headers, _ = self.raw(
+            "/api/documents/DC-OPS-001/preview", "dewi")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            headers.get_content_type(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+        # Format lama (.doc) tetap ditolak sebagai 415, bukan dikirim mentah.
+        legacy = self.storage.doc_root / "sop" / "format-lama.doc"
+        legacy.write_bytes(b"\xd0\xcf\x11\xe0 format lama")
         unsupported = self.call(
-            "GET", "/api/documents/DC-FIN-002/preview", "dewi", expect=415)
+            "GET", "/api/doc-preview?path=" + urllib.parse.quote("sop/format-lama.doc"),
+            "dewi", expect=415)
         self.assertEqual(unsupported["error"], "preview_unsupported")
 
         # Pegawai: hanya dokumen departemennya sendiri.
         self.call("GET", "/api/documents/DC-OPS-001/preview", "budi", expect=403)
-        self.call("GET", "/api/documents/DC-FIN-002/preview", "budi", expect=415)
         self.call("GET", "/api/documents/DC-TIDAK-ADA/preview", "dewi", expect=404)
 
         # Penjelajah DC/IT bisa pratinjau file yang belum terdaftar di DB.
