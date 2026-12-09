@@ -1207,9 +1207,10 @@ class Gateway:
         """Hirarki folder DOC-CONTROL apa adanya, termasuk foldernya.
 
         Dokumen Control dan IT melihat seluruh root. Pegawai hanya melihat
-        folder departemennya sendiri (folder level pertama yang terdaftar di
-        kolom `folder`), jadi struktur yang tampil sama dengan yang mereka
-        lihat di NAS tanpa membuka departemen lain.
+        foldernya sendiri dan rantai folder dari DOC-CONTROL menuju folder itu
+        (folder level pertama yang terdaftar di kolom `folder`), jadi struktur
+        yang tampil sama dengan yang mereka lihat di NAS — termasuk nama
+        foldernya — tanpa bisa membuka departemen lain.
         """
         actor = self._actor(actor_name)
         self._need(actor, "USER", "DOC_CONTROL", "ADMIN")
@@ -1268,23 +1269,45 @@ class Gateway:
                         size = None
                     info = {"name": p.name, "type": "file", "path": r,
                             "size": size}
-                    d = registered.get((base + "/" + r) if base else r)
+                    d = registered.get(r)
                     if d is not None:
                         info["doc_code"] = d["doc_code"]
                         info["status"] = d["status"]
                     children.append(info)
             return children
 
+        department_code = department["code"] if department is not None else None
+        if department is not None and not base:
+            # Folder departemen belum diketahui, jadi jangan tampilkan root
+            # (bisa membocorkan dokumen departemen lain).
+            return {"name": root.name or "DOC-CONTROL", "type": "folder",
+                    "path": "", "department": department_code,
+                    "children": []}
         if not start.is_dir():
             return {"name": base.replace("/", " - ") or "DOC-CONTROL",
-                    "type": "folder", "path": "", "department": (
-                        department["code"] if department is not None else None),
-                    "children": []}
-        return {"name": start.name or "DOC-CONTROL", "type": "folder",
-                "path": "",
-                "department": (department["code"] if department is not None
-                               else None),
-                "children": scan(start, "")}
+                    "type": "folder", "path": "",
+                    "department": department_code, "children": []}
+
+        children = scan(start, base)
+        if department is not None and base:
+            # Rantai folder DOC-CONTROL -> ... -> folder departemen tetap
+            # tampil sebagai folder, supaya pegawai melihat struktur NAS utuh
+            # dan bukan hanya tumpukan file dari folder terdalam.
+            parts = [part for part in base.split("/") if part]
+            for depth in range(len(parts)):
+                node = {
+                    "name": parts[depth], "type": "folder",
+                    "path": "/".join(parts[:depth + 1]),
+                    "children": children,
+                }
+                if depth == len(parts) - 1:
+                    # Folder departemen dibuka langsung, jadi subfolder dan
+                    # file-nya terlihat tanpa klik tambahan.
+                    node["open"] = True
+                children = [node]
+        return {"name": root.name or "DOC-CONTROL", "type": "folder",
+                "path": "", "department": department_code,
+                "children": children}
 
     # ------------------------------------------------- penjelajah dokumen
     @staticmethod

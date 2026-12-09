@@ -876,15 +876,20 @@ class GatewayCase(unittest.TestCase):
         (target / "~$rekap-baru.xlsx").write_bytes(b"file kunci office")
         (self.storage.doc_root / "finance" / ".hidden").write_bytes(b"x")
 
-        # Pegawai: folder departemennya sendiri, lengkap dengan subfolder.
+        # Pegawai: rantai folder DOC-CONTROL -> folder departemen -> subfolder,
+        # jadi namanya folder tetap tampil walau isinya langsung file.
         employee = self.call("GET", "/api/document-tree", "budi")
         self.assertEqual(employee["department"], "FIN")
-        self.assertEqual(employee["name"], "finance")
-        names = [item["name"] for item in employee["children"]]
+        self.assertEqual(employee["name"], "DOC-CONTROL")
+        self.assertEqual([item["name"] for item in employee["children"]],
+                         ["finance"])
+        self.assertEqual(employee["children"][0]["path"], "finance")
+
+        names = [item["name"] for item in employee["children"][0]["children"]]
         self.assertIn("2. LAPORAN", names)
         self.assertNotIn(".hidden", names)
 
-        folder = next(item for item in employee["children"]
+        folder = next(item for item in employee["children"][0]["children"]
                       if item["type"] == "folder")
         files = {item["name"]: item for item in folder["children"]}
         self.assertIn("rekap-baru.xlsx", files)
@@ -893,7 +898,7 @@ class GatewayCase(unittest.TestCase):
 
         # Dokumen terdaftar tetap membawa kode + status untuk tombol aksi.
         self.assertTrue(any(item.get("doc_code") == "DC-FIN-002"
-                            for item in employee["children"]))
+                            for item in employee["children"][0]["children"]))
         self.assertNotIn("form-pengajuan-cuti", json.dumps(employee))
 
         # Dokumen Control melihat seluruh root, termasuk departemen lain.

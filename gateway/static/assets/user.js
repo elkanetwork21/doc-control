@@ -13,6 +13,7 @@ const U = {
   view: "list",
   tree: null,
   expanded: new Set(),
+  collapsed: new Set(),
 };
 
 const ACTIVE_REQUEST_STATUS = ["PENDING", "APPROVED"];
@@ -195,6 +196,17 @@ function fmtSize(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + " MB";
 }
 
+// Rantai folder dari DOC-CONTROL menuju folder departemen (satu folder di
+// dalam satu folder) langsung terbuka, jadi struktur NAS kelihatan tanpa
+// harus mengklik folder satu per satu. Folder lain tetap tertutup.
+function isNodeOpen(node, path) {
+  if (U.collapsed.has(path)) return false;
+  if (U.expanded.has(path)) return true;
+  if (node.open) return true; // folder departemen dari server
+  const kids = node.children || [];
+  return kids.length === 1 && kids[0].type === "folder";
+}
+
 function renderTreeNode(node, path) {
   if (node.type === "file") {
     let actions;
@@ -213,7 +225,7 @@ function renderTreeNode(node, path) {
     return `<div class="ft-file"><div class="ft-row"><span class="ft-icon">${fileIcon}</span>` +
       `<span>${esc(node.name)}</span>${meta}${actions}</div></div>`;
   }
-  const expanded = U.expanded.has(path);
+  const expanded = isNodeOpen(node, path);
   const childrenHtml = (node.children || []).map((child) =>
     renderTreeNode(child, path + "/" + child.name)).join("");
   const chevron = '<svg class="' + (expanded ? "is-open" : "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>';
@@ -726,8 +738,15 @@ document.getElementById("docTree").addEventListener("click", (event) => {
   const toggle = event.target.closest("[data-user-toggle]");
   if (toggle) {
     const path = toggle.getAttribute("data-user-toggle");
-    if (U.expanded.has(path)) U.expanded.delete(path);
-    else U.expanded.add(path);
+    const nodeEl = toggle.closest(".ft-node");
+    const open = !!(nodeEl && nodeEl.querySelector(".ft-children"));
+    if (open) {
+      U.collapsed.add(path);
+      U.expanded.delete(path);
+    } else {
+      U.expanded.add(path);
+      U.collapsed.delete(path);
+    }
     renderTree();
   }
 });

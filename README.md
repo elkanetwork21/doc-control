@@ -40,8 +40,10 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
   folder. Path dokumen di database ikut diperbarui.
 - **Tampilan folder untuk pegawai**: di halaman Dokumen ada pilihan
   **Daftar / Folder**. Tampilan Folder mengikuti susunan folder DOC-CONTROL di
-  NAS (folder ikut tampil, bukan hanya file), dan server hanya mengirim folder
-  departemen pegawai itu sendiri — file di luar departemennya tidak terlihat.
+  NAS: rantai folder `DOC-CONTROL/.../folder departemen` ikut tampil (folder
+  departemen langsung terbuka, subfolder bisa diklik), dan server hanya
+  mengirim cabang departemen pegawai itu sendiri — file di luar departemennya
+  tidak terlihat.
 - **Pratinjau dokumen di browser** tanpa unduh: PDF, gambar (PNG/JPG/GIF/WebP),
   teks (TXT/CSV), serta Word (DOCX) dan Excel (XLSX/XLS) terbuka di modal di
   halaman pegawai (daftar dokumen + unggahan), Dokumen Control (antrean,
