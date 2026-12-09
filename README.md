@@ -58,7 +58,7 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
   path jaringan → ringkasan) dengan pemeriksaan database, folder, dan antivirus.
   Muncul otomatis pada instalasi baru, terkunci setelah selesai, dan pengaturan
   lanjutan tetap di halaman Administrator.
-- Skrip demo + 48 test (end-to-end + unit pemindai virus + setup wizard).
+- Skrip demo + 49 test (end-to-end + unit pemindai virus + setup wizard).
 
 ## Coba cepat
 
@@ -440,7 +440,13 @@ Office (`~$...`) dilewati, begitu juga metadata Synology (`@eaDir`, dan stream
 `...@SynoEAStream` yang muncul sebagai file terpisah saat share dibaca lewat
 SMB — isinya metadata, bukan dokumen, sehingga Word/Excel tidak bisa
 membukanya), dan satu kali pindai dibatasi 2000 file. Dokumen yang terlanjur
-terdaftar dari file stream dipindahkan ke file aslinya pada sinkron berikutnya.
+terdaftar dari file stream otomatis dipindahkan ke file aslinya (path, hash,
+dan judulnya dirapikan) setiap kali daftar dokumen/folder dibuka, jadi tidak
+perlu menunggu sinkron; pratinjau yang masih memakai path `...@SynoEAStream`
+juga diarahkan ke file aslinya, dan salinan sesi edit tidak lagi memakai nama
+file metadata. Bila folder departemen di halaman IT sudah tidak cocok dengan
+NAS (misalnya foldernya diganti nama), tampilan folder menebak foldernya dari
+path dokumen departemen itu supaya struktur folder tetap tampil.
 Untuk file
 yang ditambahkan langsung di NAS setelahnya, klik **Daftarkan dokumen di folder**
 (`POST /api/documents/sync`). Unggahan baru yang disetujui Dokumen Control
@@ -598,7 +604,7 @@ lengkapnya ada di **[docs/INSTALL-NAS.md](docs/INSTALL-NAS.md)**.
 
 ## Catatan pengujian di mesin ini
 
-- `python3 -m unittest discover -s tests -v` → **48 test lulus** (termasuk
+- `python3 -m unittest discover -s tests -v` → **49 test lulus** (termasuk
   pemindaian upload: bersih, terinfeksi, pemindai tidak tersedia, inisialisasi
   akun admin produksi tanpa data demo, serta pratinjau: inline PDF, isolasi
   departemen, file staging, traversal, dan format yang ditolak).

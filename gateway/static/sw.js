@@ -1,7 +1,7 @@
 // Naikkan versi ini setiap kali file shell/aset berubah, supaya browser
 // membuang cache lama. Strategi aset sekarang network-first, jadi perubahan
 // tetap terlihat walau lupa menaikkan versi.
-const CACHE_NAME = 'editgw-v22';
+const CACHE_NAME = 'editgw-v23';
 const SHELL = [
   './',
   './login.html',

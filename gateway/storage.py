@@ -100,6 +100,19 @@ class Storage:
     # ----- DOC-CONTROL -------------------------------------------------
     def source_path(self, nas_path):
         path = _safe_join(self.doc_root, nas_path)
+        if path.is_file() and not is_nas_metadata(path.name):
+            return path
+        # Path bisa menunjuk file metadata Synology ("laporan.xlsx@SynoEAStream").
+        # Isinya metadata NAS, bukan workbook, jadi pakai file aslinya di folder
+        # yang sama supaya Word/Excel membuka dokumen yang benar.
+        real = strip_nas_stream(path.name)
+        if real:
+            candidate = path.with_name(real)
+            if candidate.is_file():
+                return candidate
+            raise StorageError(
+                "Hanya metadata NAS yang tersedia, file aslinya belum ada: "
+                + str(nas_path))
         if not path.is_file():
             raise StorageError(f"File tidak ditemukan di DOC-CONTROL: {nas_path}")
         return path
@@ -212,9 +225,13 @@ class Storage:
         if target_dir.exists():
             raise StorageError(f"Folder kerja sudah ada: {work_path_str(username, ticket)}")
         target_dir.mkdir(parents=True)
-        target = target_dir / source.name
+        # Salinan di work area tidak boleh memakai akhiran metadata NAS, supaya
+        # Word/Excel menerima nama file yang wajar dan menyimpannya sebagai
+        # dokumen, bukan sebagai stream metadata.
+        name = strip_nas_stream(source.name) or source.name
+        target = target_dir / name
         shutil.copy2(source, target)
-        return str(Path(username) / _ticket(ticket) / source.name), sha256_file(target)
+        return str(Path(username) / _ticket(ticket) / name), sha256_file(target)
 
     def work_hash(self, work_path):
         path = self.work_file(work_path)

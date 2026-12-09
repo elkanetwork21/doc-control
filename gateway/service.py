@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -486,6 +487,9 @@ class Gateway:
         self._need(actor, "DOC_CONTROL", "ADMIN")
         from .storage import sha256_file
 
+        # Baris lama yang masih menunjuk file metadata NAS dirapikan lebih dulu
+        # supaya dokumen yang sudah ada ikut pindah ke file aslinya.
+        self.repair_nas_documents()
         root = self.storage.doc_root
         known = {row["nas_path"]: row for row in
                  self.db.conn().execute("SELECT * FROM documents").fetchall()}
@@ -675,6 +679,120 @@ class Gateway:
                           for item in found],
         }
 
+    def repair_nas_documents(self):
+        """Rapikan dokumen & sesi edit yang masih menunjuk file metadata NAS.
+
+        Baris dari sinkronisasi lama bisa menunjuk "laporan.xlsx@SynoEAStream"
+        padahal isinya metadata NAS, bukan workbook. Perbaikan ini dijalankan
+        setiap kali daftar dokumen/folder dibaca, jadi admin tidak perlu
+        menekan "Sinkronkan" dulu supaya tampilan bersih.
+        """
+        from .storage import sha256_file
+
+        root = self.storage.doc_root
+        rows = self.db.conn().execute("SELECT * FROM documents").fetchall()
+        needed = [row for row in rows
+                  if is_nas_metadata(row["nas_path"] or "")
+                  or is_nas_metadata((row["title"] or "").strip())]
+        checkouts = self.db.conn().execute(
+            "SELECT c.*, d.nas_path FROM checkouts c"
+            " JOIN documents d ON d.id = c.document_id"
+            " WHERE c.status = 'ACTIVE'").fetchall()
+        stale_work = [row for row in checkouts
+                      if is_nas_metadata(
+                          (row["work_path"] or "").rsplit("/", 1)[-1])]
+        if not needed and not stale_work:
+            return {"repaired": 0, "removed": 0, "sessions": 0}
+
+        by_path = {row["nas_path"]: row["id"] for row in rows}
+        repaired = removed = sessions = 0
+        with self.db.write() as conn:
+            for row in needed:
+                real = strip_nas_stream(row["nas_path"] or "")
+                title = (row["title"] or "").strip()
+                clean_title = (strip_nas_stream(title)
+                               if is_nas_metadata(title) else title)
+                if not real:
+                    if clean_title != row["title"]:
+                        conn.execute(
+                            "UPDATE documents SET title = ? WHERE id = ?",
+                            (clean_title, row["id"]))
+                        repaired += 1
+                    continue
+                try:
+                    real_hash = (sha256_file(root / real)
+                                 if (root / real).is_file() else "")
+                except OSError:
+                    real_hash = ""
+                if not real_hash:
+                    # File aslinya belum ada; minimal judulnya dibersihkan.
+                    if clean_title != row["title"]:
+                        conn.execute(
+                            "UPDATE documents SET title = ? WHERE id = ?",
+                            (clean_title, row["id"]))
+                        repaired += 1
+                    continue
+                other = by_path.get(real)
+                if other is not None and other != row["id"]:
+                    in_use = conn.execute(
+                        "SELECT 1 FROM checkouts WHERE document_id = ?"
+                        " UNION ALL SELECT 1 FROM requests WHERE document_id = ?"
+                        " LIMIT 1", (row["id"], row["id"])).fetchone()
+                    if not in_use:
+                        conn.execute("DELETE FROM documents WHERE id = ?",
+                                     (row["id"],))
+                        self._audit(conn, "system", "document.stream_removed",
+                                    "document", str(row["id"]),
+                                    {"nas_path": row["nas_path"]})
+                        removed += 1
+                        continue
+                conn.execute(
+                    "UPDATE documents SET nas_path = ?, current_hash = ?,"
+                    " title = ? WHERE id = ?",
+                    (real, real_hash, clean_title, row["id"]))
+                self._audit(conn, "system", "document.stream_repaired",
+                            "document", str(row["id"]), {"nas_path": real})
+                by_path[real] = row["id"]
+                repaired += 1
+            for row in stale_work:
+                sessions += self._repair_work_copy(conn, row)
+        return {"repaired": repaired, "removed": removed,
+                "sessions": sessions}
+
+    def _repair_work_copy(self, conn, checkout):
+        """Ganti salinan sesi edit berisi metadata dengan file aslinya.
+
+        Checkout lama bisa menyalin "...xlsx@SynoEAStream" ke work area,
+        sehingga Word/Excel membuka metadata. Salinan itu diganti isi file
+        aslinya dengan nama file yang bersih.
+        """
+        from .storage import sha256_file
+
+        work_path = checkout["work_path"] or ""
+        folder, _, name = work_path.rpartition("/")
+        real_name = strip_nas_stream(name)
+        if not real_name:
+            return 0
+        try:
+            source = self.storage.source_path(checkout["nas_path"])
+            new_relative = f"{folder}/{real_name}" if folder else real_name
+            target = self.storage.work_file(new_relative)
+            if target.exists():
+                return 0
+            shutil.copy2(source, target)
+            old = self.storage.work_file(work_path)
+            if old.is_file():
+                old.unlink()
+            new_hash = sha256_file(target)
+        except (StorageError, OSError):
+            return 0
+        conn.execute(
+            "UPDATE checkouts SET work_path = ?, base_hash = ? WHERE id = ?",
+            (new_relative, new_hash, checkout["id"]))
+        self._audit(conn, "system", "checkout.stream_repaired", "checkout",
+                    str(checkout["id"]), {"work_path": new_relative})
+        return 1
+
     def _find_department_folder(self, dept):
         """Folder departemen yang sudah ada di DOC-CONTROL (dicocokkan longgar)."""
         keys = {self._name_key(dept["code"]), self._name_key(dept["name"])}
@@ -689,6 +807,32 @@ class Gateway:
                     and self._name_key(entry.name) in keys:
                 return entry.name
         return ""
+
+    def _department_folder_from_documents(self, code):
+        """Folder departemen ditebak dari path dokumen yang sudah terdaftar.
+
+        Dipakai kalau kolom `folder` departemen kosong atau sudah tidak cocok
+        dengan NAS, supaya tampilan folder tetap menampilkan struktur dan tidak
+        hanya menumpuk file dari root.
+        """
+        code = (code or "").strip().upper()
+        if not code:
+            return ""
+        rows = self.db.conn().execute(
+            "SELECT nas_path FROM documents WHERE department = ?", (code,)).fetchall()
+        departments = self.db.conn().execute(
+            "SELECT * FROM departments").fetchall()
+        by_path, by_name = self._department_index(departments)
+        best = ""
+        for row in rows:
+            parent = (row["nas_path"] or "").rpartition("/")[0]
+            if not parent:
+                continue
+            if self._resolve_department(parent, by_path, by_name) != code:
+                continue
+            if not best or len(parent) < len(best):
+                best = parent
+        return best
 
     def _department_folder(self, dept, actor_name):
         """Folder NAS milik departemen; dicari dulu, dibuat bila belum ada."""
@@ -1214,6 +1358,7 @@ class Gateway:
         """
         actor = self._actor(actor_name)
         self._need(actor, "USER", "DOC_CONTROL", "ADMIN")
+        self.repair_nas_documents()
         root = self.storage.doc_root
         department = None
         base = ""
@@ -1229,12 +1374,17 @@ class Gateway:
                 return {"name": "DOC-CONTROL", "type": "folder", "path": "",
                         "department": own, "children": []}
             try:
-                base = self._normalize_department_folder(department["folder"])
+                recorded = self._normalize_department_folder(department["folder"])
             except ApiError:
-                base = ""
-            if not base:
-                base = (self._find_department_folder(department)
-                        or self._folder_part(department["name"]) or own)
+                recorded = ""
+            # Folder yang tercatat bisa saja sudah diubah namanya di NAS. Pakai
+            # kandidat pertama yang benar-benar ada, termasuk folder yang
+            # ditebak dari path dokumen departemen itu.
+            candidates = [recorded, self._find_department_folder(department),
+                          self._department_folder_from_documents(own),
+                          self._folder_part(department["name"]), own]
+            base = next((out for out in candidates
+                         if out and (root / out).is_dir()), "")
             hidden = True
         start = (root / base) if base else root
         registered = {}
@@ -1775,6 +1925,9 @@ class Gateway:
 
     def list_documents(self, actor_name, query=None):
         actor = self._actor(actor_name)
+        # Dokumen lama dari file metadata NAS diarahkan ke file aslinya dulu,
+        # jadi daftar tidak pernah menampilkan akhiran @SynoEAStream.
+        self.repair_nas_documents()
         conditions = []
         args = []
         if actor["role"] == "USER":

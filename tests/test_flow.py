@@ -937,10 +937,9 @@ class GatewayCase(unittest.TestCase):
         self.assertFalse(any("@eaDir" in d["nas_path"]
                              for d in synced["documents"]))
 
-        # Begitu file aslinya ada, sinkron memindahkan dokumen ke file itu.
+        # Begitu file aslinya ada, daftar dokumen langsung memindahkan baris
+        # lama ke file itu; admin tidak perlu menekan Sinkronkan lagi.
         (target / name).write_bytes(b"isi workbook asli")
-        synced = self.call("POST", "/api/documents/sync", "dewi")
-        self.assertEqual(synced["repaired"], 1)
         docs = [d for d in self.call("GET", "/api/documents", "dewi")["documents"]
                 if d["title"] == Path(name).stem]
         self.assertEqual(len(docs), 1)
@@ -951,14 +950,42 @@ class GatewayCase(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(repaired, relative)
 
-        # Path yang dipakai sesi edit dan tampilan folder bersih dari stream.
+        # Path yang dipakai sesi edit dan tampilan folder bersih dari stream,
+        # termasuk bila path lama (berakhiran stream) masih dipakai pemanggil.
         status, _, body = self.raw(
             "/api/doc-file?path=" + urllib.parse.quote(relative), "dewi")
         self.assertEqual(status, 200)
         self.assertEqual(body, b"isi workbook asli")
+        status, _, body = self.raw(
+            "/api/doc-file?path=" + urllib.parse.quote(
+                relative + "@SynoEAStream"), "dewi")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"isi workbook asli")
+
+        # Sesi edit tidak boleh menyalin file metadata: nama di work area bersih.
+        checkout = self.checkout("budi", "DC-FIN-777", hours=2)
+        self.assertFalse(checkout["work_path"].endswith("@SynoEAStream"))
+        self.assertTrue(checkout["work_path"].endswith(name))
         tree = json.dumps(self.call("GET", "/api/document-tree", "dewi"))
         self.assertNotIn("@SynoEAStream", tree)
         self.assertNotIn("@eaDir", tree)
+
+    def test_35_tree_tetap_tampil_saat_folder_departemen_basi(self):
+        # Kolom folder departemen bisa menunjuk nama lama setelah folder di NAS
+        # diganti namanya. Tampilan folder tetap harus menampilkan struktur
+        # departemen (folder), bukan kosong atau langsung menumpuk file.
+        target = self.storage.doc_root / "finance" / "2. LAPORAN"
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "rekap.xlsx").write_bytes(b"isi")
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE departments SET folder = 'FINANCE-LAMA'"
+                         " WHERE code = 'FIN'")
+
+        tree = self.call("GET", "/api/document-tree", "budi")
+        self.assertEqual([item["name"] for item in tree["children"]],
+                         ["finance"])
+        self.assertIn("2. LAPORAN",
+                      [item["name"] for item in tree["children"][0]["children"]])
 
     def test_31_upload_masuk_folder_departemen_dan_jenis(self):
         self.use_fake_scanner(0)
