@@ -987,6 +987,46 @@ class GatewayCase(unittest.TestCase):
         self.assertIn("2. LAPORAN",
                       [item["name"] for item in tree["children"][0]["children"]])
 
+    def test_36_variasi_nama_metadata_synology_tetap_disembunyikan(self):
+        # Nama stream tidak selalu rapi: klien SMB bisa menambah "@" kedua,
+        # spasi di ujung, atau menampilkan file metadata tanpa nama asli. Semua
+        # variasi itu tetap bukan dokumen dan tidak boleh tampil di folder.
+        folder = self.storage.doc_root / "finance" / "2. LAPORAN"
+        folder.mkdir(parents=True, exist_ok=True)
+        real_name = "Rekap Budget.xlsx"
+        (folder / real_name).write_bytes(b"isi workbook")
+        for variant in (real_name + "@@SynoEAStream",
+                        real_name + "@SynoEAStream ",
+                        "@SynoEAStream",
+                        "@Recycle",
+                        "desktop.ini"):
+            (folder / variant).write_bytes(b"metadata")
+        (self.storage.doc_root / "#recycle").mkdir(exist_ok=True)
+
+        tree = json.dumps(self.call("GET", "/api/document-tree", "dewi"))
+        self.assertNotIn("SynoEAStream", tree)
+        self.assertNotIn("@Recycle", tree)
+        self.assertNotIn("#recycle", tree)
+        self.assertNotIn("desktop.ini", tree)
+        self.assertIn(real_name, tree)
+
+        folders = self.call("GET", "/api/document-folders", "dewi")["folders"]
+        self.assertIn("finance", folders)
+        self.assertNotIn("#recycle", folders)
+
+        # Baris lama yang judulnya masih memuat akhiran stream ikut dibersihkan
+        # tanpa menunggu Sinkronkan.
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO documents (doc_code, title, department, nas_path,"
+                " current_hash, status, created_at)"
+                " VALUES ('DC-FIN-778', 'Rekap Budget@@SynoEAStream', 'FIN',"
+                " ?, 'hash-lama', 'AVAILABLE', ?)",
+                ("finance/2. LAPORAN/" + real_name, clock.iso(self.gw.now())))
+        docs = self.call("GET", "/api/documents", "dewi")["documents"]
+        row = next(d for d in docs if d["doc_code"] == "DC-FIN-778")
+        self.assertEqual(row["title"], "Rekap Budget")
+
     def test_31_upload_masuk_folder_departemen_dan_jenis(self):
         self.use_fake_scanner(0)
         created = self.upload_document()

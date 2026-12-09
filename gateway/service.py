@@ -916,7 +916,7 @@ class Gateway:
         try:
             with os.scandir(current) as scan:
                 for item in scan:
-                    if item.name.startswith("."):
+                    if item.name.startswith(".") or is_nas_metadata(item.name):
                         continue
                     try:
                         if not item.is_dir():
@@ -1343,7 +1343,7 @@ class Gateway:
         folders = []
         if root.is_dir():
             for p in sorted(root.iterdir()):
-                if p.is_dir():
+                if p.is_dir() and not is_nas_metadata(p.name):
                     folders.append(p.name)
         return folders
 

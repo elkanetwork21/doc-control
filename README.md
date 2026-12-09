@@ -58,7 +58,7 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
   path jaringan → ringkasan) dengan pemeriksaan database, folder, dan antivirus.
   Muncul otomatis pada instalasi baru, terkunci setelah selesai, dan pengaturan
   lanjutan tetap di halaman Administrator.
-- Skrip demo + 49 test (end-to-end + unit pemindai virus + setup wizard).
+- Skrip demo + 50 test (end-to-end + unit pemindai virus + setup wizard).
 
 ## Coba cepat
 
@@ -436,10 +436,12 @@ departemen yang sudah ada (`FIN`, `Finance`, `FINANCE`) memakai departemen itu.
 Folder departemen disimpan di kolom **folder** pada halaman IT dan bisa diubah
 kapan saja. Dokumen lama yang belum punya departemen ikut dilengkapi saat
 sinkron, dokumen yang sudah ada tidak diubah, file tersembunyi dan file kunci
-Office (`~$...`) dilewati, begitu juga metadata Synology (`@eaDir`, dan stream
-`...@SynoEAStream` yang muncul sebagai file terpisah saat share dibaca lewat
-SMB — isinya metadata, bukan dokumen, sehingga Word/Excel tidak bisa
-membukanya), dan satu kali pindai dibatasi 2000 file. Dokumen yang terlanjur
+Office (`~$...`) dilewati, begitu juga metadata Synology (`@eaDir`, folder
+internal berawalan `@`/`#recycle`, dan stream `...@SynoEAStream` yang muncul
+sebagai file terpisah saat share dibaca lewat SMB — isinya metadata, bukan
+dokumen, sehingga Word/Excel tidak bisa membukanya; variasi nama seperti
+`...@@SynoEAStream` atau spasi di ujung juga dikenali), dan satu kali pindai
+dibatasi 2000 file. Dokumen yang terlanjur
 terdaftar dari file stream otomatis dipindahkan ke file aslinya (path, hash,
 dan judulnya dirapikan) setiap kali daftar dokumen/folder dibuka, jadi tidak
 perlu menunggu sinkron; pratinjau yang masih memakai path `...@SynoEAStream`
@@ -604,7 +606,7 @@ lengkapnya ada di **[docs/INSTALL-NAS.md](docs/INSTALL-NAS.md)**.
 
 ## Catatan pengujian di mesin ini
 
-- `python3 -m unittest discover -s tests -v` → **49 test lulus** (termasuk
+- `python3 -m unittest discover -s tests -v` → **50 test lulus** (termasuk
   pemindaian upload: bersih, terinfeksi, pemindai tidak tersedia, inisialisasi
   akun admin produksi tanpa data demo, serta pratinjau: inline PDF, isolasi
   departemen, file staging, traversal, dan format yang ditolak).

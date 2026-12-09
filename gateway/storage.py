@@ -32,24 +32,45 @@ def sha256_file(path):
 # Synology menyimpan metadata file sebagai alternate data stream. Saat share
 # dibaca lewat SMB, stream itu muncul sebagai file terpisah di samping file
 # aslinya ("laporan.xlsx@SynoEAStream"), dan folder "@eaDir" berisi thumbnail.
-# Keduanya bukan dokumen, jadi tidak boleh ikut terdaftar/disalin.
-NAS_STREAM_SUFFIXES = ("@SynoEAStream", "@SynoResource", "@SynoEAHistory")
+# Keduanya bukan dokumen, jadi tidak boleh ikut terdaftar/disalin. Tanda stream
+# bisa datang dengan variasi dari klien SMB ("...@@SynoEAStream", spasi di
+# belakang, huruf besar/kecil), jadi dicocokkan sebagai bagian nama, bukan
+# hanya akhiran persis.
+NAS_STREAM_MARKERS = ("@synoeastream", "@synoresource", "@synoeahistory")
+# File/folder internal Synology selalu diawali "@" (mis. @eaDir, @Recycle,
+# @SynologyDrive); nama metadata lain yang sering ikut terbaca dari share.
+NAS_METADATA_NAMES = {"desktop.ini", "thumbs.db"}
+
+
+def _stream_index(lowered):
+    """Posisi tanda stream metadata pada nama (lowercase), -1 bila tidak ada."""
+    positions = [lowered.find(marker) for marker in NAS_STREAM_MARKERS]
+    positions = [pos for pos in positions if pos >= 0]
+    return min(positions) if positions else -1
 
 
 def strip_nas_stream(name):
     """Nama tanpa akhiran stream metadata Synology; kosong bila bukan stream."""
     text = str(name or "")
-    lowered = text.lower()
-    for suffix in NAS_STREAM_SUFFIXES:
-        if lowered.endswith(suffix.lower()):
-            return text[: -len(suffix)]
-    return ""
+    index = _stream_index(text.lower())
+    if index < 0:
+        return ""
+    # "@@SynoEAStream" bisa muncul kalau stream sudah pernah tersalin; buang
+    # juga "@" sisa dan spasi di ujung supaya nama file aslinya tetap cocok.
+    return text[:index].rstrip("@").strip()
 
 
 def is_nas_metadata(name):
-    """True untuk file/folder metadata NAS (stream Synology, @eaDir)."""
+    """True untuk file/folder metadata NAS (stream Synology, @eaDir, #recycle)."""
     text = str(name or "").strip()
-    return bool(strip_nas_stream(text)) or text.lower() == "@eadir"
+    if not text:
+        return False
+    lowered = text.lower()
+    if _stream_index(lowered) >= 0:
+        return True
+    if lowered.startswith("@") or lowered.startswith("#recycle"):
+        return True
+    return lowered in NAS_METADATA_NAMES
 
 
 def _safe_join(root, relative):
@@ -112,6 +133,10 @@ class Storage:
                 return candidate
             raise StorageError(
                 "Hanya metadata NAS yang tersedia, file aslinya belum ada: "
+                + str(nas_path))
+        if is_nas_metadata(path.name):
+            raise StorageError(
+                "File metadata NAS tidak bisa dibuka sebagai dokumen: "
                 + str(nas_path))
         if not path.is_file():
             raise StorageError(f"File tidak ditemukan di DOC-CONTROL: {nas_path}")
