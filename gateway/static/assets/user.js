@@ -23,7 +23,7 @@ const DOC_PAGE_SIZE = 10;
 
 async function load(quiet) {
   try {
-    const [documents, requests, checkouts, types, uploads, config, abolishes] = await Promise.all([
+    const [documents, requests, abolishes, checkouts, types, uploads, config] = await Promise.all([
       api("api/documents"),
       api("api/requests?scope=mine"),
       api("api/abolish-requests?scope=mine").catch(() => ({ requests: [] })),
