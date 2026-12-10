@@ -17,6 +17,15 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
   sebelum sempat dipakai dan Dokumen Control tidak perlu memilih waktu lagi.
 - Notifikasi email (SMTP) yang bisa diatur IT: pengajuan baru masuk ke email
   akun Dokumen Control, dan token dikirim ke email pegawai saat disetujui.
+- Notifikasi dalam aplikasi lewat lonceng di halaman Dokumen Control (pengajuan
+  baru) dan halaman pegawai (permintaan disetujui), lengkap dengan penanda
+  belum dibaca dan tombol tandai semua dibaca.
+- Backup dan restore database dari halaman IT. Backup memakai API backup
+  SQLite (konsisten tanpa menghentikan gateway); restore memvalidasi file,
+  menolak database yang bukan milik gateway, dan membuat snapshot pengaman
+  di folder `backups` sebelum menimpa data.
+- Query SQL penuh dari halaman IT: SELECT/PRAGMA/WITH untuk membaca, serta
+  INSERT/UPDATE/DELETE untuk CRUD data (satu statement per eksekusi).
 - Checkout: file otoritatif disalin ke `WORK-AREA/<user>/<ticket>/` + hash dasar.
 - Anti double-checkout: partial unique index di DB
   (`UNIQUE(document_id) WHERE status='ACTIVE'`) — bukan cek-if di aplikasi.
@@ -238,6 +247,13 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | POST | `/api/checkouts/:id/revoke` | DC/ADMIN | cabut paksa |
 | POST | `/api/maintenance/expire` | ADMIN | tutup sesi kedaluwarsa |
 | GET | `/api/audit?entity_id=&limit=` | DC/ADMIN | audit trail |
+| GET | `/api/notifications?limit=` | user | notifikasi dalam aplikasi + jumlah belum dibaca |
+| POST | `/api/notifications/read` | user | `{ids?}` — tandai notifikasi dibaca (tanpa `ids` = semua) |
+| GET | `/api/db/tables` | ADMIN | daftar tabel + jumlah baris |
+| GET | `/api/db/tables/:table?limit=` | ADMIN | isi tabel untuk penjelajah database |
+| POST | `/api/db/query` | ADMIN | `{sql}` — SELECT/PRAGMA/WITH atau INSERT/UPDATE/DELETE |
+| GET | `/api/db/backup` | ADMIN | unduh snapshot database `.db` |
+| POST | `/api/db/restore` | ADMIN | `{filename, content_base64}` — restore + snapshot pengaman otomatis |
 
 Contoh:
 
@@ -602,8 +618,8 @@ lengkapnya ada di **[docs/INSTALL-NAS.md](docs/INSTALL-NAS.md)**.
 - **Autentikasi**: `X-Actor` hanya untuk POC dan bisa dipalsukan. Produksi
   harus sesi DSM/LDAP/SSO, plus pemetaan user → role.
 - **HTTPS**: belum ada TLS/redirect.
-- **Notifikasi**: email SMTP sudah ada untuk pengajuan baru dan token; belum
-  ada pengingat H-1 expiry atau kanal WhatsApp.
+- **Notifikasi**: email SMTP dan lonceng dalam aplikasi sudah ada; belum ada
+  pengingat H-1 expiry atau kanal WhatsApp.
 - **Antivirus**: unggahan dokumen baru sudah dipindai ClamAV; file hasil edit
   yang ditulis balik lewat submit **belum** dipindai (rencana: pindai staging
   hasil edit sebelum `write_back`).

@@ -1188,5 +1188,88 @@ class GatewayCase(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+    # ------------------------------------------------- notifikasi & database
+    def test_37_notifikasi_dalam_aplikasi(self):
+        request = self.call("POST", "/api/requests", "budi", {
+            "doc_code": "DC-FIN-002", "reason": "Revisi notifikasi",
+            "duration_hours": 4})
+
+        dewi = self.call("GET", "/api/notifications", "dewi")
+        self.assertEqual(dewi["unread"], 1)
+        self.assertIn("Pengajuan edit baru", dewi["notifications"][0]["title"])
+        self.assertIn("Budi Santoso (FIN)", dewi["notifications"][0]["body"])
+
+        # Pegawai belum menerima notifikasi sebelum disetujui.
+        self.assertEqual(self.call("GET", "/api/notifications", "budi")["unread"], 0)
+        self.call("POST", f"/api/requests/{request['id']}/approve", "dewi", {})
+
+        budi = self.call("GET", "/api/notifications", "budi")
+        self.assertEqual(budi["unread"], 1)
+        self.assertIn("disetujui", budi["notifications"][0]["title"])
+        notification_id = budi["notifications"][0]["id"]
+
+        marked = self.call("POST", "/api/notifications/read", "budi",
+                           {"ids": [notification_id]})
+        self.assertEqual(marked["unread"], 0)
+        self.assertIsNotNone(
+            self.call("GET", "/api/notifications", "budi")["notifications"][0]["read_at"])
+
+    def test_38_backup_dan_restore_database(self):
+        self.call("POST", "/api/requests", "budi", {
+            "doc_code": "DC-FIN-002", "reason": "Sebelum backup",
+            "duration_hours": 4})
+        status, headers, backup = self.raw("/api/db/backup", "it")
+        self.assertEqual(status, 200)
+        self.assertIn("attachment", headers.get("Content-Disposition", ""))
+        self.assertTrue(backup.startswith(b"SQLite format 3\x00"))
+
+        # Ubah data setelah backup, lalu pulihkan snapshot tadi.
+        self.call("POST", "/api/db/query", "it", {
+            "sql": "UPDATE users SET display_name = 'Budi Setelah Backup'"
+                   " WHERE username = 'budi'"})
+        self.assertEqual(
+            self.call("GET", "/api/me", "budi")["user"]["display_name"],
+            "Budi Setelah Backup")
+
+        restored = self.call("POST", "/api/db/restore", "it", {
+            "filename": "cadangan.db",
+            "content_base64": base64.b64encode(backup).decode("ascii"),
+        })
+        self.assertTrue(restored["ok"])
+        self.assertTrue((self.tmp / "backups" / restored["safety_backup"]).is_file())
+        self.assertEqual(
+            self.call("GET", "/api/me", "budi")["user"]["display_name"],
+            "Budi Santoso")
+        self.assertIn("db.restore", self.audit_actions())
+
+        invalid = self.call("POST", "/api/db/restore", "it", {
+            "filename": "bukan.db",
+            "content_base64": base64.b64encode(b"bukan sqlite").decode("ascii"),
+        }, expect=400)
+        self.assertEqual(invalid["error"], "invalid_backup")
+
+    def test_39_query_crud_di_halaman_it(self):
+        created = self.call("POST", "/api/db/query", "it", {
+            "sql": "INSERT INTO settings (key, value, updated_at)"
+                   " VALUES ('uji_crud', 'awal', '2026-01-01T00:00:00Z')"})
+        self.assertEqual(created["affected"], 1)
+        self.assertTrue(created["write"])
+
+        read = self.call("POST", "/api/db/query", "it", {
+            "sql": "SELECT value FROM settings WHERE key = 'uji_crud'"})
+        self.assertEqual(read["rows"][0]["value"], "awal")
+
+        updated = self.call("POST", "/api/db/query", "it", {
+            "sql": "UPDATE settings SET value = 'baru' WHERE key = 'uji_crud'"})
+        self.assertEqual(updated["affected"], 1)
+        deleted = self.call("POST", "/api/db/query", "it", {
+            "sql": "DELETE FROM settings WHERE key = 'uji_crud'"})
+        self.assertEqual(deleted["affected"], 1)
+
+        forbidden = self.call("POST", "/api/db/query", "it", {
+            "sql": "DROP TABLE users"}, expect=400)
+        self.assertEqual(forbidden["error"], "forbidden_query")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

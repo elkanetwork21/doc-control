@@ -54,6 +54,26 @@ function shortHash(hash) {
   return hash ? String(hash).slice(0, 10) : "—";
 }
 
+function personName(row) {
+  if (!row) return "—";
+  return row.requester_name || row.display_name || row.requester || row.username || "—";
+}
+
+function personDepartment(row) {
+  return (row && (row.requester_department || row.department)) || "";
+}
+
+function personLabel(row) {
+  const dept = personDepartment(row);
+  return personName(row) + (dept ? " · " + dept : "");
+}
+
+function personCell(row) {
+  const dept = personDepartment(row);
+  return `<div class="cell-title">${esc(personName(row))}</div>` +
+    (dept ? `<div class="cell-meta">${esc(dept)}</div>` : "");
+}
+
 function initials(name) {
   const clean = String(name || "?").replace(/[^A-Za-z0-9 ]/g, " ").trim();
   return (clean.slice(0, 1) || "?").toUpperCase();
@@ -150,6 +170,37 @@ async function api(path, options) {
     throw err;
   }
   return data;
+}
+
+async function downloadFromApi(path, fallbackName) {
+  const headers = {};
+  if (App.token) headers["Authorization"] = "Bearer " + App.token;
+  if (App.actor) headers["X-Actor"] = App.actor;
+  const response = await fetch(String(path).replace(/^\/+/, ""), {
+    headers: headers, cache: "no-store",
+  });
+  if (!response.ok) {
+    let data = {};
+    try { data = await response.json(); } catch (err) { data = {}; }
+    throw new Error(data.message || ("HTTP " + response.status));
+  }
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  const plain = disposition.match(/filename="([^"]+)"/i);
+  let name = fallbackName || "download";
+  try {
+    if (encoded) name = decodeURIComponent(encoded[1]);
+    else if (plain) name = plain[1];
+  } catch (err) { /* pakai nama cadangan */ }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return name;
 }
 
 /* ------------------------------------------------------------------- toast */
@@ -513,6 +564,136 @@ function openPreviewFromFile(file) {
     .catch((err) => {
       $("previewBody").innerHTML = previewFallback(file.name, err.message);
     });
+}
+
+/* ------------------------------------------------------------ notifikasi */
+const NotifState = { items: [], unread: 0, loading: false };
+
+function renderNotifications() {
+  const badge = $("notifBadge");
+  const list = $("notifList");
+  if (badge) {
+    badge.textContent = NotifState.unread > 99 ? "99+" : String(NotifState.unread);
+    badge.classList.toggle("hide", NotifState.unread <= 0);
+  }
+  if (!list) return;
+  if (NotifState.loading) {
+    list.innerHTML = '<div class="notif-empty">Memuat notifikasi…</div>';
+    return;
+  }
+  if (!NotifState.items.length) {
+    list.innerHTML = '<div class="notif-empty">Belum ada notifikasi.</div>';
+    return;
+  }
+  list.innerHTML = NotifState.items.map((item) => `
+    <button type="button" class="notif-item${item.read_at ? "" : " unread"}"
+            data-notif-id="${item.id}" data-notif-link="${esc(item.link || "")}">
+      <span class="notif-dot"></span>
+      <span class="notif-body">
+        <strong>${esc(item.title)}</strong>
+        <span>${esc(item.body)}</span>
+        <small>${esc(fmtDate(item.created_at))}</small>
+      </span>
+    </button>`).join("");
+}
+
+async function loadNotifications(quiet) {
+  if (!$("notifBtn")) return;
+  if (!NotifState.items.length) {
+    NotifState.loading = true;
+    renderNotifications();
+  }
+  try {
+    const data = await api("api/notifications?limit=30");
+    NotifState.items = data.notifications || [];
+    NotifState.unread = data.unread || 0;
+  } catch (err) {
+    if (!quiet && err.status !== 401) toast("Gagal memuat notifikasi: " + err.message, "err");
+  } finally {
+    NotifState.loading = false;
+    renderNotifications();
+  }
+}
+
+function setNotifOpen(open) {
+  const panel = $("notifPanel");
+  const button = $("notifBtn");
+  if (!panel || !button) return;
+  panel.classList.toggle("hide", !open);
+  button.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) loadNotifications(true);
+}
+
+async function markNotificationRead(id) {
+  try {
+    await api("api/notifications/read", { method: "POST", body: { ids: [id] } });
+  } catch (err) {
+    return;
+  }
+  const item = NotifState.items.find((row) => row.id === id);
+  if (item && !item.read_at) {
+    item.read_at = new Date().toISOString();
+    NotifState.unread = Math.max(0, NotifState.unread - 1);
+    renderNotifications();
+  }
+}
+
+function openNotification(target) {
+  const id = Number(target.getAttribute("data-notif-id"));
+  const link = target.getAttribute("data-notif-link") || "";
+  if (id) markNotificationRead(id);
+  setNotifOpen(false);
+  const [page, hash] = link.split("#");
+  const current = (location.pathname.split("/").pop() || "index").replace(/\.html$/, "");
+  if (!page || page === current || (page === "index" && current === "")) {
+    if (hash && App.showView) App.showView(hash);
+    return;
+  }
+  if (link) location.href = link;
+}
+
+async function markAllNotificationsRead() {
+  try {
+    const data = await api("api/notifications/read", { method: "POST", body: {} });
+    NotifState.unread = data.unread || 0;
+    NotifState.items.forEach((item) => { item.read_at = item.read_at || new Date().toISOString(); });
+    renderNotifications();
+  } catch (err) {
+    toast(err.message || "Gagal menandai notifikasi.", "err");
+  }
+}
+
+function initNotifications() {
+  const button = $("notifBtn");
+  const list = $("notifList");
+  const readAll = $("notifReadAll");
+  if (!button) return;
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setNotifOpen($("notifPanel").classList.contains("hide"));
+  });
+  if (readAll) readAll.addEventListener("click", (event) => {
+    event.stopPropagation();
+    markAllNotificationsRead();
+  });
+  if (list) list.addEventListener("click", (event) => {
+    const target = event.target.closest("[data-notif-id]");
+    if (target) openNotification(target);
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("#notifWrap")) setNotifOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setNotifOpen(false);
+  });
+  loadNotifications(true);
+  setInterval(() => { if (!document.hidden) loadNotifications(true); }, 20000);
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initNotifications);
+} else {
+  initNotifications();
 }
 
 /* --------------------------------------------------------------- identity */

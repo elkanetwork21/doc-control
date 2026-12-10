@@ -13,9 +13,11 @@ import re
 import secrets
 import shutil
 import sqlite3
+import tempfile
 from pathlib import Path
 
 from . import clock
+from .db import SCHEMA
 from .antivirus import (
     STATUS_INFECTED, STATUS_UNAVAILABLE, AntivirusScanner)
 from . import mailer
@@ -43,6 +45,13 @@ BROWSE_MAX_ENTRIES = 300
 SMB_PATH_RE = re.compile(
     r'^(\\\\[^\\\s]+\\[^\\\s]+(\\[^\\/:*?"<>|]+)*'
     r'|[A-Za-z]:(\\[^\\/:*?"<>|]+)*)$')
+
+
+def _person_label(name, department):
+    """Nama pemohon + departemen untuk email, mis. "Budi (FR)"."""
+    name = (name or "").strip() or "-"
+    department = (department or "").strip()
+    return f"{name} ({department})" if department else name
 
 
 def normalize_smb_base(value):
@@ -326,9 +335,11 @@ class Gateway:
     def _request(conn, request_id):
         row = conn.execute(
             "SELECT r.*, d.doc_code, d.title, d.nas_path, d.status AS doc_status,"
+            " u.display_name AS requester_name, u.department AS requester_department,"
             " t.id AS token_id, t.expires_at AS token_expires_at, t.uses AS token_uses,"
             " t.used_at AS token_used_at, t.revoked_at AS token_revoked_at"
             " FROM requests r JOIN documents d ON d.id = r.document_id"
+            " LEFT JOIN users u ON u.username = r.requester"
             " LEFT JOIN tokens t ON t.request_id = r.id"
             " WHERE r.id = ?", (request_id,)).fetchone()
         if row is None:
@@ -339,8 +350,10 @@ class Gateway:
     def _checkout(conn, checkout_id):
         row = conn.execute(
             "SELECT c.*, d.doc_code, d.title, d.nas_path, d.status AS doc_status,"
-            " d.current_hash AS doc_hash, d.department AS department"
+            " d.current_hash AS doc_hash, d.department AS department,"
+            " u.display_name AS display_name, u.department AS user_department"
             " FROM checkouts c JOIN documents d ON d.id = c.document_id"
+            " LEFT JOIN users u ON u.username = c.username"
             " WHERE c.id = ?", (checkout_id,)).fetchone()
         if row is None:
             raise ApiError(404, "not_found", "Checkout tidak ditemukan.")
@@ -378,6 +391,10 @@ class Gateway:
             "doc_code": row["doc_code"],
             "title": row["title"],
             "requester": row["requester"],
+            "requester_name": (row["requester_name"] if "requester_name" in row.keys()
+                               and row["requester_name"] else row["requester"]),
+            "requester_department": (row["requester_department"]
+                                     if "requester_department" in row.keys() else ""),
             "reason": row["reason"],
             "duration_hours": row["duration_hours"],
             "status": row["status"],
@@ -400,6 +417,10 @@ class Gateway:
             "doc_code": row["doc_code"],
             "title": row["title"],
             "username": row["username"],
+            "display_name": (row["display_name"] if "display_name" in row.keys()
+                             and row["display_name"] else row["username"]),
+            "department": (row["user_department"] if "user_department" in row.keys()
+                           else ""),
             "status": row["status"],
             "work_path": row["work_path"],
             "base_hash": row["base_hash"],
@@ -545,7 +566,7 @@ class Gateway:
             "Ada pengajuan edit dokumen yang menunggu persetujuan.\n\n"
             f"Permintaan : #{request['id']}\n"
             f"Dokumen    : {request['doc_code']} — {request['title']}\n"
-            f"Pemohon    : {request['requester']}\n"
+            f"Pemohon    : {_person_label(request['requester_name'], request['requester_department'])}\n"
             f"Durasi     : {request['duration_hours']:g} jam (mulai dihitung "
             "saat token di-redeem)\n"
             f"Alasan     : {request['reason']}\n"
@@ -559,6 +580,8 @@ class Gateway:
             return
         subject = f"[EditGateway] Token edit — {request['doc_code']}"
         body = (
+            f"Halo {request['requester_name']} "
+            f"({request['requester_department'] or '-'}),\n\n"
             f"Permintaan edit Anda untuk {request['doc_code']} — "
             f"{request['title']} telah disetujui.\n\n"
             f"Token       : {token_plain}\n"
@@ -569,6 +592,75 @@ class Gateway:
             "Buka halaman pegawai, tempel token di panel Tukar token, lalu "
             "kerjakan salinan file di work area.\n")
         self._notify([email], subject, body)
+
+    # ----- NOTIFIKASI DALAM APLIKASI ----------------------------------
+    @staticmethod
+    def _doc_control_usernames(conn):
+        rows = conn.execute(
+            "SELECT username FROM users WHERE role = 'DOC_CONTROL' AND active = 1"
+        ).fetchall()
+        return [row["username"] for row in rows]
+
+    def _notify_inapp(self, conn, usernames, title, body, link=""):
+        """Simpan notifikasi untuk tiap pengguna; dibaca lewat lonceng di UI."""
+        now = clock.iso(self.now())
+        for username in dict.fromkeys(usernames):
+            if not username:
+                continue
+            conn.execute(
+                "INSERT INTO notifications (username, title, body, link, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (username, title, body, link, now))
+
+    def list_notifications(self, actor_name, limit=30):
+        actor = self._actor(actor_name)
+        limit = max(1, min(int(limit or 30), 100))
+        rows = self.db.conn().execute(
+            "SELECT * FROM notifications WHERE username = ?"
+            " ORDER BY id DESC LIMIT ?", (actor["username"], limit)).fetchall()
+        unread = self.db.conn().execute(
+            "SELECT COUNT(*) FROM notifications"
+            " WHERE username = ? AND read_at IS NULL",
+            (actor["username"],)).fetchone()[0]
+        return {
+            "notifications": [{
+                "id": row["id"],
+                "title": row["title"],
+                "body": row["body"],
+                "link": row["link"],
+                "read_at": row["read_at"],
+                "created_at": row["created_at"],
+            } for row in rows],
+            "unread": unread,
+        }
+
+    def mark_notifications_read(self, actor_name, ids=None):
+        actor = self._actor(actor_name)
+        now = clock.iso(self.now())
+        with self.db.write() as conn:
+            if ids:
+                clean = []
+                for value in ids:
+                    try:
+                        clean.append(int(value))
+                    except (TypeError, ValueError):
+                        continue
+                marks = ",".join("?" for _ in clean)
+                if clean:
+                    conn.execute(
+                        "UPDATE notifications SET read_at = ?"
+                        f" WHERE username = ? AND read_at IS NULL AND id IN ({marks})",
+                        [now, actor["username"], *clean])
+            else:
+                conn.execute(
+                    "UPDATE notifications SET read_at = ?"
+                    " WHERE username = ? AND read_at IS NULL",
+                    (now, actor["username"]))
+            unread = conn.execute(
+                "SELECT COUNT(*) FROM notifications"
+                " WHERE username = ? AND read_at IS NULL",
+                (actor["username"],)).fetchone()[0]
+        return {"ok": True, "unread": unread}
 
     def send_test_email(self, actor_name, to=None):
         """Kirim email uji dari halaman IT untuk memeriksa konfigurasi SMTP."""
@@ -1415,9 +1507,16 @@ class Gateway:
                 "SELECT * FROM document_types WHERE id = ?", (row["doc_type_id"],)).fetchone()
             if dt is not None:
                 doc_type = self._document_type_payload(dt)
+        requester = self.db.conn().execute(
+            "SELECT display_name, department FROM users WHERE username = ?",
+            (row["requester"],)).fetchone()
         return {
             "id": row["id"],
             "requester": row["requester"],
+            "requester_name": ((requester["display_name"] or row["requester"])
+                               if requester is not None else row["requester"]),
+            "requester_department": ((requester["department"] or "")
+                                     if requester is not None else ""),
             "original_filename": row["original_filename"],
             "doc_type": doc_type,
             "title": row["title"],
@@ -1471,26 +1570,141 @@ class Gateway:
         return {"table": table, "columns": cols, "rows": rows, "limit": limit}
 
     def db_query(self, actor_name, sql):
+        """Query SQL dari halaman IT: SELECT/PRAGMA/WITH dan CRUD data."""
         actor = self._actor(actor_name)
         self._need(actor, "ADMIN")
         sql = (sql or "").strip()
         if not sql:
             raise ApiError(400, "invalid_query", "Query wajib diisi.")
         lowered = sql.lower().lstrip()
-        if not (lowered.startswith("select") or lowered.startswith("pragma")
-                or lowered.startswith("with")):
-            raise ApiError(400, "forbidden_query",
-                           "Hanya query SELECT/PRAGMA/WITH yang diizinkan.")
-        # blok multi-statement
+        read_kind = (lowered.startswith("select") or lowered.startswith("pragma")
+                     or lowered.startswith("with"))
+        verb = lowered.split(None, 1)[0] if lowered else ""
+        write_kind = verb in ("insert", "replace", "update", "delete")
+        if not read_kind and not write_kind:
+            raise ApiError(
+                400, "forbidden_query",
+                "Hanya SELECT/PRAGMA/WITH/INSERT/UPDATE/DELETE yang diizinkan.")
+        # Blok multi-statement; satu query per eksekusi supaya aman.
         cleaned = sql.rstrip().rstrip(";").strip()
         if ";" in cleaned:
             raise ApiError(400, "forbidden_query", "Multi-statement tidak diizinkan.")
-        cur = self.db.conn().execute(sql)
+
+        if read_kind:
+            cur = self.db.conn().execute(sql)
+            affected = None
+        else:
+            with self.db.write() as conn:
+                cur = conn.execute(sql)
+                affected = cur.rowcount
         if cur.description is None:
-            return {"columns": [], "rows": [], "affected": cur.rowcount}
+            return {"columns": [], "rows": [], "affected": affected,
+                    "write": write_kind}
         cols = [d[0] for d in cur.description]
         rows = [dict(zip(cols, r)) for r in cur.fetchall()]
-        return {"columns": cols, "rows": rows}
+        return {"columns": cols, "rows": rows, "affected": affected,
+                "write": write_kind}
+
+    # ----- BACKUP & RESTORE DATABASE --------------------------------
+    def _backup_to(self, target):
+        """Salin database hidup ke file lain memakai API backup SQLite.
+
+        API ini menghasilkan snapshot konsisten tanpa menghentikan gateway.
+        """
+        target = Path(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        dest = sqlite3.connect(str(target))
+        try:
+            self.db.conn().backup(dest)
+            dest.commit()
+        finally:
+            dest.close()
+        return target
+
+    def backup_database(self, actor_name):
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        filename = ("editgateway-backup-"
+                    + self.now().strftime("%Y%m%d-%H%M%S") + ".db")
+        with tempfile.TemporaryDirectory(prefix="editgw-backup-") as tmp:
+            data = self._backup_to(Path(tmp) / filename).read_bytes()
+        self._audit(self.db.conn(), actor["username"], "db.backup",
+                    "database", "", {"filename": filename,
+                                      "bytes": len(data)})
+        return {"filename": filename, "data": data}
+
+    def restore_database(self, actor_name, filename, content_base64):
+        """Pulihkan database dari unggahan .db setelah validasi.
+
+        Sebelum menimpa, snapshot database saat ini disimpan ke folder
+        ``backups`` supaya restore yang salah masih bisa dibatalkan.
+        """
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        if not content_base64:
+            raise ApiError(400, "invalid_backup", "File backup wajib diunggah.")
+        try:
+            data = base64.b64decode(content_base64, validate=True)
+        except (ValueError, TypeError):
+            raise ApiError(400, "invalid_backup", "File backup bukan base64 valid.")
+        if not data:
+            raise ApiError(400, "invalid_backup", "File backup kosong.")
+        if len(data) > 256 * 1024 * 1024:
+            raise ApiError(400, "invalid_backup", "Ukuran backup maksimal 256 MB.")
+
+        safe_name = Path(filename or "backup.db").name
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", safe_name)[:120] or "backup.db"
+        required = {"users", "documents", "requests", "tokens",
+                    "checkouts", "settings", "audit_logs"}
+        with tempfile.TemporaryDirectory(prefix="editgw-restore-") as tmp:
+            uploaded = Path(tmp) / "upload.db"
+            uploaded.write_bytes(data)
+            source = sqlite3.connect(str(uploaded))
+            try:
+                integrity = source.execute("PRAGMA integrity_check").fetchone()[0]
+                tables = {row[0] for row in source.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            except sqlite3.DatabaseError:
+                raise ApiError(400, "invalid_backup",
+                               "File bukan database SQLite yang valid.")
+            finally:
+                source.close()
+            if integrity != "ok":
+                raise ApiError(400, "invalid_backup",
+                               f"Integritas database gagal: {integrity}")
+            missing = sorted(required - tables)
+            if missing:
+                raise ApiError(
+                    400, "invalid_backup",
+                    "Backup bukan database EditGateway (tabel hilang: "
+                    + ", ".join(missing) + ").")
+
+            # Snapshot pengaman sebelum menimpa database yang sedang dipakai.
+            stamp = self.now().strftime("%Y%m%d-%H%M%S")
+            safety = self._backup_to(
+                Path(self.db.path).parent / "backups" /
+                f"pre-restore-{stamp}.db")
+
+            source = sqlite3.connect(str(uploaded))
+            try:
+                source.backup(self.db.conn())
+            finally:
+                source.close()
+
+        conn = self.db.conn()
+        # Pastikan tabel baru (mis. notifications) ada di database hasil restore.
+        conn.executescript(SCHEMA)
+        settings = self.get_settings()
+        try:
+            self.storage.set_roots(doc_root=settings.get("doc_root"),
+                                   work_root=settings.get("work_root"))
+        except Exception:
+            pass
+        self._audit(conn, actor["username"], "db.restore", "database", "",
+                    {"filename": safe_name, "safety_backup": safety.name,
+                     "bytes": len(data)})
+        return {"ok": True, "restored": safe_name,
+                "safety_backup": safety.name}
 
     def list_doc_folders(self, actor_name):
         self._actor(actor_name)
@@ -2116,9 +2330,11 @@ class Gateway:
     def list_requests(self, actor_name, scope="mine"):
         actor = self._actor(actor_name)
         sql = ("SELECT r.*, d.doc_code, d.title,"
+               " u.display_name AS requester_name, u.department AS requester_department,"
                " t.id AS token_id, t.expires_at AS token_expires_at, t.uses AS token_uses,"
                " t.used_at AS token_used_at, t.revoked_at AS token_revoked_at"
                " FROM requests r JOIN documents d ON d.id = r.document_id"
+               " LEFT JOIN users u ON u.username = r.requester"
                " LEFT JOIN tokens t ON t.request_id = r.id")
         args = []
         if scope == "mine":
@@ -2137,8 +2353,10 @@ class Gateway:
 
     def list_checkouts(self, actor_name, scope="mine"):
         actor = self._actor(actor_name)
-        sql = ("SELECT c.*, d.doc_code, d.title FROM checkouts c"
-               " JOIN documents d ON d.id = c.document_id")
+        sql = ("SELECT c.*, d.doc_code, d.title,"
+               " u.display_name AS display_name, u.department AS user_department"
+               " FROM checkouts c JOIN documents d ON d.id = c.document_id"
+               " LEFT JOIN users u ON u.username = c.username")
         args = []
         if scope == "mine":
             sql += " WHERE c.username = ?"
@@ -2182,12 +2400,15 @@ class Gateway:
                 where = " WHERE r.status = 'APPROVED' AND t.used_at IS NULL AND t.revoked_at IS NULL"
                 args = []
         sql = ("SELECT t.id AS token_id, r.id AS request_id, r.document_id, d.doc_code, d.title,"
-               " r.requester, r.reason, r.duration_hours, r.status AS request_status,"
+               " r.requester, u.display_name AS requester_name,"
+               " u.department AS requester_department,"
+               " r.reason, r.duration_hours, r.status AS request_status,"
                " t.token_plain AS token_plain, t.expires_at AS token_expires_at, t.uses AS token_uses, t.max_uses AS token_max_uses,"
                " t.used_at AS token_used_at, t.revoked_at AS token_revoked_at, t.created_at AS token_created_at,"
                " r.created_at AS request_created_at"
                " FROM tokens t JOIN requests r ON r.id = t.request_id"
-               " JOIN documents d ON d.id = r.document_id" + where +
+               " JOIN documents d ON d.id = r.document_id"
+               " LEFT JOIN users u ON u.username = r.requester" + where +
                " ORDER BY t.id DESC")
         rows = self.db.conn().execute(sql, args).fetchall()
         result = []
@@ -2201,6 +2422,8 @@ class Gateway:
                 "doc_code": row["doc_code"],
                 "title": row["title"],
                 "requester": row["requester"],
+                "requester_name": row["requester_name"] or row["requester"],
+                "requester_department": row["requester_department"] or "",
                 "reason": row["reason"],
                 "duration_hours": row["duration_hours"],
                 "status": row["request_status"],
@@ -2283,6 +2506,12 @@ class Gateway:
             request_id = cursor.lastrowid
             self._audit(conn, actor["username"], "request.created", "request", request_id,
                         {"doc_code": doc["doc_code"], "duration_hours": duration})
+            self._notify_inapp(
+                conn, self._doc_control_usernames(conn),
+                f"Pengajuan edit baru #{request_id}",
+                f"{_person_label(actor['display_name'], actor['department'])} "
+                f"mengajukan edit {doc['doc_code']} — {doc['title']}.",
+                "doc-control#permintaan")
             row = self._request(conn, request_id)
         payload = self._request_payload(row)
         self._notify_new_request(row)
@@ -2315,6 +2544,13 @@ class Gateway:
             # Token mentah TIDAK pernah masuk audit log.
             self._audit(conn, actor["username"], "request.approved", "request", request_id,
                         {"token_expires_at": expires_at})
+            self._notify_inapp(
+                conn, [request["requester"]],
+                f"Permintaan edit disetujui — {request['doc_code']}",
+                f"Permintaan Anda untuk {request['doc_code']} — {request['title']} "
+                f"telah disetujui. Token: {plain} ({request['duration_hours']:g} jam, "
+                "dihitung sejak token di-redeem).",
+                "user#sesi")
             row = self._request(conn, request_id)
         payload = self._request_payload(row)
         payload["token"] = plain

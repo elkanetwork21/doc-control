@@ -760,7 +760,7 @@ function renderRequests() {
         <div class="cell-title mono">${esc(req.doc_code)}</div>
         <div class="cell-meta">${esc(req.title)}</div>
       </td>
-      <td>${esc(req.requester)}</td>
+      <td>${personCell(req)}</td>
       <td>${badge(req.status)}</td>
       <td class="cell-meta nowrap">${esc(fmtDate(req.created_at))}</td>
       <td class="cell-meta prewrap">${req.reviewer_note ? esc(req.reviewer_note) : "—"}</td>
@@ -783,7 +783,7 @@ function renderUnusedTokens() {
         <div class="cell-title mono">${esc(t.doc_code)}</div>
         <div class="cell-meta">${esc(t.title || "")}</div>
       </td>
-      <td>${esc(t.requester)}</td>
+      <td>${personCell(t)}</td>
       <td class="mono" style="word-break:break-all">${t.token ? esc(t.token) : '<span class="muted">—</span>'}</td>
       <td class="nowrap">
         ${t.token_expires_at
@@ -809,7 +809,7 @@ function renderCheckouts() {
       <tr>
         <td class="mono">#${item.id}</td>
         <td class="mono">${esc(item.doc_code)}</td>
-        <td>${esc(item.username)}</td>
+        <td>${personCell(item)}</td>
         <td>${badge(item.status)}</td>
         <td class="nowrap">${expiry}</td>
         <td class="mono cell-meta truncate" style="max-width:280px" title="${esc(item.work_path)}">${esc(item.work_path)}</td>
@@ -1198,14 +1198,80 @@ async function loadDbTable() {
 async function runDbQuery() {
   const sql = document.getElementById("dbQuery").value;
   const status = document.getElementById("dbQueryStatus");
+  const verb = (sql.trim().split(/\s+/)[0] || "").toLowerCase();
+  const write = ["insert", "replace", "update", "delete"].includes(verb);
+  if (write && !confirm("Jalankan query " + verb.toUpperCase() +
+      " ini? Perubahan langsung tersimpan di database.")) return;
   if (status) status.textContent = "Menjalankan…";
   try {
     const data = await api("api/db/query", { method: "POST", body: { sql: sql } });
     renderDbResult("dbQHead", "dbQRows", data.columns, data.rows);
+    if (write) {
+      await load(true);
+      toast("Query " + verb.toUpperCase() + " berhasil: " +
+        (data.affected ?? 0) + " baris terpengaruh.", "ok");
+      if (status) status.textContent =
+        "Berhasil · " + (data.affected ?? 0) + " baris terpengaruh";
+      return;
+    }
     if (status) status.textContent = (data.rows ? data.rows.length : 0) + " baris";
   } catch (err) {
     if (status) status.textContent = "Gagal: " + (err.message || err);
     toast(err.message || "Gagal query.", "err");
+  }
+}
+
+function readFileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+    reader.onerror = () => reject(reader.error || new Error("File tidak bisa dibaca."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function downloadDbBackup() {
+  const button = document.getElementById("dbBackupBtn");
+  if (button) button.disabled = true;
+  try {
+    const name = await downloadFromApi("api/db/backup", "editgateway-backup.db");
+    toast("Backup diunduh: " + name, "ok");
+  } catch (err) {
+    toast(err.message || "Gagal membuat backup.", "err");
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function restoreDbBackup() {
+  const input = document.getElementById("dbRestoreFile");
+  const button = document.getElementById("dbRestoreBtn");
+  const status = document.getElementById("dbRestoreStatus");
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  if (file.size > 256 * 1024 * 1024) {
+    toast("Ukuran backup maksimal 256 MB.", "err");
+    return;
+  }
+  if (!confirm(`Restore database dari "${file.name}"?\n\n` +
+      "Data saat ini akan ditimpa. Snapshot pengaman dibuat otomatis " +
+      "sebelum restore.")) return;
+  if (button) button.disabled = true;
+  if (status) status.textContent = "Membaca file…";
+  try {
+    const content = await readFileBase64(file);
+    if (status) status.textContent = "Memulihkan database…";
+    const result = await api("api/db/restore", {
+      method: "POST",
+      body: { filename: file.name, content_base64: content },
+    });
+    toast("Restore selesai. Snapshot sebelumnya: " + result.safety_backup, "ok");
+    if (status) status.textContent = "Restore selesai · memuat ulang…";
+    setTimeout(() => location.reload(), 1500);
+  } catch (err) {
+    if (status) status.textContent = "Gagal: " + (err.message || err);
+    toast(err.message || "Gagal restore database.", "err");
+    if (button) button.disabled = false;
   }
 }
 
@@ -1215,3 +1281,15 @@ const dbTableSel = document.getElementById("dbTable");
 if (dbTableSel) dbTableSel.addEventListener("change", loadDbTable);
 const dbRunBtn = document.getElementById("dbRunBtn");
 if (dbRunBtn) dbRunBtn.addEventListener("click", runDbQuery);
+const dbBackupBtn = document.getElementById("dbBackupBtn");
+if (dbBackupBtn) dbBackupBtn.addEventListener("click", downloadDbBackup);
+const dbRestoreFile = document.getElementById("dbRestoreFile");
+if (dbRestoreFile) dbRestoreFile.addEventListener("change", () => {
+  const button = document.getElementById("dbRestoreBtn");
+  const status = document.getElementById("dbRestoreStatus");
+  const file = dbRestoreFile.files && dbRestoreFile.files[0];
+  if (button) button.disabled = !file;
+  if (status) status.textContent = file ? file.name : "";
+});
+const dbRestoreBtn = document.getElementById("dbRestoreBtn");
+if (dbRestoreBtn) dbRestoreBtn.addEventListener("click", restoreDbBackup);

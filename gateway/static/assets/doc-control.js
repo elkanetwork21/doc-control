@@ -88,7 +88,7 @@ function renderQueue() {
 
   queue.innerHTML = items.map((req) => `
     <article class="queue-item">
-      <div class="avatar">${esc(initials(req.requester))}</div>
+      <div class="avatar">${esc(initials(personName(req)))}</div>
       <div class="queue-body">
         <div class="row-between">
           <div>
@@ -98,7 +98,7 @@ function renderQueue() {
           ${badge(req.status)}
         </div>
         <div class="cell-meta">
-          #${req.id} · ${esc(req.requester)} · ${esc(fmtDate(req.created_at))} · minta ${esc(req.duration_hours)} jam
+          #${req.id} · ${esc(personLabel(req))} · ${esc(fmtDate(req.created_at))} · minta ${esc(req.duration_hours)} jam
         </div>
         <p class="queue-reason">“${esc(req.reason)}”</p>
       </div>
@@ -120,7 +120,7 @@ function approveRequest(id) {
   const req = findRequest(id);
   openDialog({
     title: "Setujui permintaan #" + id,
-    desc: `<strong class="mono">${esc(req.doc_code)}</strong> untuk <strong>${esc(req.requester)}</strong><br>` +
+    desc: `<strong class="mono">${esc(req.doc_code)}</strong> untuk <strong>${esc(personLabel(req))}</strong><br>` +
       `<span class="muted">${esc(req.title || "")} · durasi sesi ${esc(req.duration_hours)} jam ` +
       "(dihitung sejak token di-redeem)</span>",
     fields: [
@@ -143,9 +143,11 @@ function approveRequest(id) {
         expires_at: result.token_expires_at,
         doc_code: result.doc_code,
         requester: result.requester,
+        requester_name: result.requester_name,
+        requester_department: result.requester_department,
         duration_hours: result.duration_hours,
       };
-      toast("Permintaan #" + id + " disetujui. Token siap diberikan ke " + result.requester + ".");
+      toast("Permintaan #" + id + " disetujui. Token siap diberikan ke " + personLabel(result) + ".");
       await load(true);
       const panel = document.getElementById("tokenPanel");
       if (panel) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -157,7 +159,7 @@ function rejectRequest(id) {
   const req = findRequest(id);
   openDialog({
     title: "Tolak permintaan #" + id,
-    desc: `<strong class="mono">${esc(req.doc_code)}</strong> dari <strong>${esc(req.requester)}</strong>`,
+    desc: `<strong class="mono">${esc(req.doc_code)}</strong> dari <strong>${esc(personLabel(req))}</strong>`,
     fields: [
       {
         name: "note",
@@ -208,7 +210,7 @@ function renderNewDocs() {
           <strong class="mono">${esc(r.original_filename)}</strong>
           <span class="badge s-PENDING"><i></i>PENDING</span>
         </div>
-        <div class="cell-meta">${esc(r.title)} · ${esc(r.requester)} · tipe: ${r.doc_type ? esc(r.doc_type.code) : "—"}</div>
+        <div class="cell-meta">${esc(r.title)} · ${esc(personLabel(r))} · tipe: ${r.doc_type ? esc(r.doc_type.code) : "—"}</div>
         <div class="cell-meta">${esc(scanLabel(r.scan))}</div>
         ${r.reason ? `<p class="queue-reason">“${esc(r.reason)}”</p>` : ""}
         <div class="row" style="margin-top:8px;gap:6px">
@@ -236,7 +238,7 @@ function renderUnusedTokens() {
         <div class="cell-title mono">${esc(t.doc_code)}</div>
         <div class="cell-meta">${esc(t.title || "")}</div>
       </td>
-      <td>${esc(t.requester)}</td>
+      <td>${personCell(t)}</td>
       <td class="mono" style="word-break:break-all">${t.token ? esc(t.token) : '<span class="muted">—</span>'}</td>
       <td class="nowrap">
         ${t.token_expires_at
@@ -469,7 +471,7 @@ function renderTokenPanel() {
   document.getElementById("tokenValue").textContent = D.token.value;
   document.getElementById("tokenMeta").innerHTML =
     `<strong class="mono">${esc(D.token.doc_code)}</strong> untuk ` +
-    `<strong>${esc(D.token.requester)}</strong>` +
+    `<strong>${esc(personLabel(D.token))}</strong>` +
     (D.token.duration_hours ? ` · sesi ${esc(D.token.duration_hours)} jam` : "");
   const expiry = document.getElementById("tokenExpiry");
   expiry.setAttribute("data-expires", D.token.expires_at || "");
@@ -486,7 +488,8 @@ function renderActive() {
   tbody.innerHTML = D.active.map((item) => `
     <tr>
       <td>
-        <div class="cell-title">${esc(item.username)}</div>
+        <div class="cell-title">${esc(personName(item))}</div>
+        ${personDepartment(item) ? `<div class="cell-meta">${esc(personDepartment(item))}</div>` : ""}
         <div class="cell-meta"><span class="mono">${esc(item.doc_code)}</span> · ${esc(item.title)}</div>
         <div class="cell-meta mono">${esc(item.work_path)}</div>
       </td>
@@ -504,7 +507,7 @@ function revokeCheckout(id) {
   const item = D.active.find((row) => row.id === id) || { username: "—", doc_code: "#" + id };
   openDialog({
     title: "Cabut sesi edit?",
-    desc: `Sesi <span class="mono">${esc(item.doc_code)}</span> milik <strong>${esc(item.username)}</strong> ` +
+    desc: `Sesi <span class="mono">${esc(item.doc_code)}</span> milik <strong>${esc(personLabel(item))}</strong> ` +
       "akan ditutup, file kerjanya diarsipkan, dan dokumen kembali tersedia.",
     fields: [
       {
@@ -534,7 +537,8 @@ function renderHistory() {
   const rows = D.all.filter((req) => {
     if (D.historyStatus !== "ALL" && req.status !== D.historyStatus) return false;
     if (!query) return true;
-    return [req.doc_code, req.title, req.requester, req.reason]
+    return [req.doc_code, req.title, req.requester, req.requester_name,
+      req.requester_department, req.reason]
       .filter(Boolean)
       .some((value) => String(value).toLowerCase().includes(query));
   });
@@ -551,7 +555,7 @@ function renderHistory() {
         <div class="cell-title mono">${esc(req.doc_code)}</div>
         <div class="cell-meta">${esc(req.title)}</div>
       </td>
-      <td>${esc(req.requester)}</td>
+      <td>${personCell(req)}</td>
       <td class="nowrap">${esc(req.duration_hours)} jam</td>
       <td>${badge(req.status)}</td>
       <td class="cell-meta nowrap">${esc(fmtDate(req.created_at))}</td>

@@ -142,6 +142,18 @@ CREATE TABLE IF NOT EXISTS new_document_requests (
 );
 CREATE INDEX IF NOT EXISTS ndr_by_status ON new_document_requests(status);
 
+-- Notifikasi di dalam aplikasi untuk Dokumen Control dan pegawai.
+CREATE TABLE IF NOT EXISTS notifications (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    username   TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    body       TEXT NOT NULL DEFAULT '',
+    link       TEXT NOT NULL DEFAULT '',
+    read_at    TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notifications_by_user ON notifications(username, id);
+
 -- Path share yang bisa diubah IT dari UI (mengalahkan --smb-base di CLI).
 CREATE TABLE IF NOT EXISTS settings (
     key        TEXT PRIMARY KEY,

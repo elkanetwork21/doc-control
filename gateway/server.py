@@ -376,6 +376,28 @@ class Api:
     def db_query(self, actor, body, params):
         return self.gateway.db_query(actor, (body or {}).get("sql"))
 
+    @route("GET", r"^/api/db/backup$")
+    def db_backup(self, actor, body, params):
+        result = self.gateway.backup_database(actor)
+        return DownloadResponse(result["filename"], result["data"],
+                                "application/x-sqlite3")
+
+    @route("POST", r"^/api/db/restore$")
+    def db_restore(self, actor, body, params):
+        return self.gateway.restore_database(
+            actor, (body or {}).get("filename"),
+            (body or {}).get("content_base64"))
+
+    @route("GET", r"^/api/notifications$")
+    def notifications(self, actor, body, params):
+        limit = (params.get("limit") or ["30"])[0]
+        return self.gateway.list_notifications(actor, limit)
+
+    @route("POST", r"^/api/notifications/read$")
+    def notifications_read(self, actor, body, params):
+        return self.gateway.mark_notifications_read(
+            actor, (body or {}).get("ids"))
+
     @route("POST", r"^/api/users/(?P<username>[^/]+)/delete$")
     def delete_user(self, actor, body, params, username):
         return self.gateway.delete_user(actor, username)

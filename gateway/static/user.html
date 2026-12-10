@@ -31,6 +31,19 @@
   <span class="role-pill" id="rolePill">Pegawai</span>
   <span class="spacer"></span>
   <span class="who" id="whoami">—</span>
+  <div class="notif-wrap" id="notifWrap">
+    <button class="btn ghost sm notif-btn" type="button" id="notifBtn"
+            aria-haspopup="true" aria-expanded="false">
+      Notifikasi <span class="notif-badge hide" id="notifBadge">0</span>
+    </button>
+    <div class="notif-panel hide" id="notifPanel">
+      <div class="notif-head">
+        <strong>Notifikasi</strong>
+        <button class="btn ghost sm" type="button" id="notifReadAll">Tandai dibaca</button>
+      </div>
+      <div class="notif-list" id="notifList"></div>
+    </div>
+  </div>
   <div class="flex items-center gap-1.5">
     <button class="btn ghost sm" type="button" data-pwa-install>Pasang app</button>
     <button class="btn sm" type="button" id="logoutBtn">Keluar</button>

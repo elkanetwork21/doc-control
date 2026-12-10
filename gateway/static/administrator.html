@@ -508,13 +508,24 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
     <section class="card" data-view="database">
       <div class="card-head">
         <h2>Akses database (SQLite)</h2>
-        <span class="hint">hanya ADMIN, query SELECT/PRAGMA/WITH</span>
+        <span class="hint">hanya ADMIN · CRUD data</span>
         <span class="spacer"></span>
         <div class="toolbar">
           <select id="dbTable" class="w-[220px]" aria-label="Pilih tabel"></select>
           <button class="btn sm" type="button" id="dbLoadBtn">Muat tabel</button>
         </div>
       </div>
+      <div class="toolbar mb-3">
+        <button class="btn sm" type="button" id="dbBackupBtn">Unduh backup .db</button>
+        <input id="dbRestoreFile" type="file" accept=".db,application/x-sqlite3"
+               aria-label="File backup database" class="max-w-[240px]">
+        <button class="btn danger sm" type="button" id="dbRestoreBtn" disabled>Restore database</button>
+        <span class="muted small" id="dbRestoreStatus"></span>
+      </div>
+      <p class="muted small mb-3">
+        Backup dibuat konsisten tanpa menghentikan gateway. Sebelum restore, database
+        saat ini otomatis disimpan di folder <span class="mono">backups</span>.
+      </p>
       <div class="table-wrap max-h-[360px] overflow-auto">
         <table>
           <thead id="dbHead"><tr><th>—</th></tr></thead>
@@ -523,7 +534,7 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
       </div>
       <div class="divider my-3.5"></div>
       <label class="field">
-        <span>Query SQL (read-only)</span>
+        <span>Query SQL (SELECT / INSERT / UPDATE / DELETE)</span>
         <textarea id="dbQuery" rows="4" placeholder="SELECT * FROM users LIMIT 20"></textarea>
       </label>
       <div class="row">
