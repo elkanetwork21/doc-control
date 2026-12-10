@@ -514,8 +514,13 @@ class Gateway:
                      and 0 <= edited_age < self.RECENT_HOURS)
         return is_new, is_edited
 
+    @staticmethod
+    def _is_abolished(row):
+        return bool(row["abolished_at"]) if "abolished_at" in row.keys() else False
+
     def _document_payload(self, row):
         is_new, is_edited = self._recency(row)
+        abolished = self._is_abolished(row)
         return {
             "id": row["id"],
             "doc_code": row["doc_code"],
@@ -528,6 +533,9 @@ class Gateway:
             "updated_at": row["updated_at"] or "",
             "is_new": is_new,
             "is_recently_edited": is_edited,
+            "abolished": abolished,
+            "abolished_at": (row["abolished_at"] or "")
+                if "abolished_at" in row.keys() else "",
         }
 
     @staticmethod
@@ -2036,6 +2044,9 @@ class Gateway:
             "SELECT * FROM documents WHERE doc_code = ?", (doc_code,)).fetchone()
         if row is None:
             raise ApiError(404, "not_found", "Dokumen tidak ditemukan.")
+        if self._is_abolished(row):
+            raise ApiError(404, "not_found",
+                           "Dokumen tidak ditemukan (sudah diabolish).")
         if actor["role"] == "USER":
             own = self._department_of(actor)
             if not own or own != (row["department"] or "").strip().upper():
@@ -2606,6 +2617,9 @@ class Gateway:
         self.repair_nas_documents()
         conditions = []
         args = []
+        # Dokumen yang di-abolish (soft delete) tidak tampil lagi di daftar
+        # utama; hanya muncul di daftar arsip (list_abolished_documents).
+        conditions.append("(abolished_at IS NULL OR abolished_at = '')")
         if actor["role"] == "USER":
             # Hanya dokumen departemennya sendiri; user tanpa departemen
             # tidak melihat dokumen apa pun (deny by default).
@@ -2849,6 +2863,11 @@ class Gateway:
         with self.db.write() as conn:
             doc = self._document(conn, doc_code=doc_code)
             self._need_department(actor, doc)
+            if self._is_abolished(doc):
+                raise ApiError(409, "invalid_state",
+                               "Dokumen ini sudah diabolish dan tidak bisa "
+                               "diajukan untuk diedit. Dokumen Control bisa "
+                               "me-restore dari arsip bila dibutuhkan.")
             # Token lama yang sudah kedaluwarsa sebelum di-redeem tidak boleh
             # membuat permintaan menggantung; tutup dulu supaya bisa diajukan
             # ulang.
@@ -2877,6 +2896,305 @@ class Gateway:
         payload = self._request_payload(row)
         self._notify_new_request(row)
         return payload
+
+    # ----- ABOLISH DOKUMEN (SOFT DELETE) --------------------------------
+    # Alurnya sama dengan permintaan edit: pegawai mengajukan dengan alasan,
+    # Dokumen Control menyetujui/menolak. Bedanya persetujuan abolish langsung
+    # memindahkan file ke arsip internal (tanpa token/checkout) dan dokumen
+    # bisa di-restore kapan saja. Lihat create_abolish_request di bawah.
+
+    @staticmethod
+    def _abolish_payload(row):
+        return {
+            "id": row["id"],
+            "document_id": row["document_id"],
+            "requester": row["requester"],
+            "reason": row["reason"],
+            "status": row["status"],
+            "reviewer_note": row["reviewer_note"] or "",
+            "reviewed_by": row["reviewed_by"] or "",
+            "reviewed_at": row["reviewed_at"] or "",
+            "restored_by": row["restored_by"] or "",
+            "restored_at": row["restored_at"] or "",
+            "original_path": row["original_path"] or "",
+            "created_at": row["created_at"],
+        }
+
+    def _abolish_request_row(self, conn, request_id):
+        row = conn.execute(
+            "SELECT a.*, d.doc_code, d.title, d.department, d.nas_path,"
+            " u.display_name AS requester_name, u.department AS requester_department"
+            " FROM abolish_requests a JOIN documents d ON d.id = a.document_id"
+            " LEFT JOIN users u ON u.username = a.requester WHERE a.id = ?",
+            (request_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Permintaan abolish tidak ditemukan.")
+        return row
+
+    def _abolish_payload_full(self, row):
+        payload = self._abolish_payload(row)
+        payload.update({
+            "doc_code": row["doc_code"],
+            "title": row["title"],
+            "department": row["department"],
+            "nas_path": row["nas_path"],
+            "requester_name": row["requester_name"] or row["requester"],
+            "requester_department": row["requester_department"] or "",
+        })
+        return payload
+
+    def create_abolish_request(self, actor_name, doc_code, reason):
+        """Pegawai mengajukan abolish (soft delete) untuk dokumen departemennya.
+
+        Alasan wajib. Satu permintaan aktif per dokumen+pengaju; dokumen yang
+        sedang di-checkout atau sudah diabolish ditolak.
+        """
+        actor = self._actor(actor_name)
+        reason = (reason or "").strip()
+        if not reason:
+            raise ApiError(400, "invalid_input",
+                           "Alasan pengajuan abolish wajib diisi.")
+        if len(reason) > MAX_REASON_LEN:
+            raise ApiError(400, "invalid_input",
+                           f"Alasan maksimal {MAX_REASON_LEN} karakter.")
+        now_iso = clock.iso(self.now())
+        with self.db.write() as conn:
+            doc = self._document(conn, doc_code=doc_code)
+            self._need_department(actor, doc)
+            if self._is_abolished(doc):
+                raise ApiError(409, "invalid_state",
+                               "Dokumen ini sudah diabolish.")
+            if doc["status"] != "AVAILABLE":
+                raise ApiError(409, "document_locked",
+                               "Dokumen sedang di-checkout; abolish menunggu "
+                               "sesi edit selesai.")
+            duplicate = conn.execute(
+                "SELECT id FROM abolish_requests WHERE document_id = ?"
+                " AND requester = ? AND status = 'PENDING'",
+                (doc["id"], actor["username"])).fetchone()
+            if duplicate:
+                raise ApiError(409, "duplicate_request",
+                               f"Anda sudah punya pengajuan abolish aktif"
+                               f" (#{duplicate['id']}).")
+            cursor = conn.execute(
+                "INSERT INTO abolish_requests (document_id, requester, reason,"
+                " status, original_path, created_at)"
+                " VALUES (?, ?, ?, 'PENDING', ?, ?)",
+                (doc["id"], actor["username"], reason, doc["nas_path"], now_iso))
+            request_id = cursor.lastrowid
+            self._audit(conn, actor["username"], "abolish.created", "abolish_request",
+                        request_id, {"doc_code": doc["doc_code"]})
+            self._notify_inapp(
+                conn, self._doc_control_usernames(conn),
+                f"Pengajuan abolish baru #{request_id}",
+                f"{_person_label(actor['display_name'], actor['department'])} "
+                f"mengajukan abolish {doc['doc_code']} — {doc['title']}.",
+                "doc-control#permintaan")
+            row = self._abolish_request_row(conn, request_id)
+        self._notify_abolish_new(row)
+        return self._abolish_payload_full(row)
+
+    def _notify_abolish_new(self, request):
+        recipients = self._email_recipients("DOC_CONTROL")
+        subject = (f"[EditGateway] Pengajuan abolish baru #{request['id']} "
+                   f"— {request['doc_code']}")
+        body = (
+            "Ada pengajuan abolish (soft delete) dokumen.\n\n"
+            f"Permintaan : #{request['id']}\n"
+            f"Dokumen    : {request['doc_code']} — {request['title']}\n"
+            f"Pemohon    : {_person_label(request['requester_name'], request['requester_department'])}\n"
+            f"Alasan     : {request['reason']}\n"
+            f"Diajukan   : {request['created_at']}\n\n"
+            "Dokumen tidak dihapus permanen: bila disetujui file dipindah ke "
+            "arsip dan bisa di-restore. Buka halaman Dokumen Control untuk "
+            "menyetujui atau menolak.\n")
+        self._notify(recipients, subject, body)
+
+    def approve_abolish(self, actor_name, request_id, note=None):
+        """Setujui abolish: pindahkan file ke arsip, tandai dokumen abolished.
+
+        File tidak dihapus. Path arsip disimpan di documents.abolished_path
+        dan path asal di abolish_requests.original_path untuk restore.
+        """
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        now_iso = clock.iso(self.now())
+        with self.db.write() as conn:
+            request = self._abolish_request_row(conn, request_id)
+            if request["status"] != "PENDING":
+                raise ApiError(409, "invalid_state",
+                               f"Permintaan berstatus {request['status']}, bukan PENDING.")
+            doc = self._document(conn, doc_id=request["document_id"])
+            if self._is_abolished(doc):
+                raise ApiError(409, "invalid_state",
+                               "Dokumen ini sudah diabolish.")
+            if doc["status"] != "AVAILABLE":
+                raise ApiError(409, "document_locked",
+                               "Dokumen sedang di-checkout; abolish ditunda "
+                               "sampai sesi edit selesai.")
+            try:
+                abolished_path = self.storage.abolish_file(doc["nas_path"])
+            except StorageError as exc:
+                raise ApiError(409, "storage_error", str(exc))
+            conn.execute(
+                "UPDATE documents SET abolished_at = ?, abolished_path = ?"
+                " WHERE id = ?", (now_iso, abolished_path, doc["id"]))
+            conn.execute(
+                "UPDATE abolish_requests SET status = 'APPROVED', reviewed_by = ?,"
+                " reviewed_at = ?, reviewer_note = ? WHERE id = ?",
+                (actor["username"], now_iso, (note or "").strip() or None, request_id))
+            self._audit(conn, actor["username"], "abolish.approved", "abolish_request",
+                        request_id, {"doc_code": doc["doc_code"],
+                                     "nas_path": doc["nas_path"],
+                                     "abolished_path": abolished_path})
+            self._notify_inapp(
+                conn, [request["requester"]],
+                f"Abolish disetujui — {doc['doc_code']}",
+                f"Dokumen {doc['doc_code']} — {doc['title']} telah diabolish "
+                "(soft delete). File disimpan di arsip dan dapat di-restore "
+                "oleh Dokumen Control bila dibutuhkan kembali.",
+                "user#dokumen")
+            row = self._abolish_request_row(conn, request_id)
+        payload = self._abolish_payload_full(row)
+        payload["abolished_path"] = abolished_path
+        self._notify_abolish_approved(row)
+        return payload
+
+    def _notify_abolish_approved(self, request):
+        email = self._email_for(request["requester"])
+        if not email:
+            return
+        subject = f"[EditGateway] Abolish disetujui — {request['doc_code']}"
+        body = (
+            f"Halo {request['requester_name']} "
+            f"({request['requester_department'] or '-'}),\n\n"
+            f"Pengajuan abolish Anda untuk {request['doc_code']} — "
+            f"{request['title']} telah disetujui. Dokumen tidak lagi tampil "
+            "di daftar, tetapi file-nya disimpan di arsip (soft delete) dan "
+            "bisa di-restore oleh Dokumen Control bila dibutuhkan kembali.\n")
+        self._notify([email], subject, body)
+
+    def reject_abolish(self, actor_name, request_id, note=None):
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        note = (note or "").strip()
+        if not note:
+            raise ApiError(400, "invalid_input", "Alasan penolakan wajib diisi.")
+        now_iso = clock.iso(self.now())
+        with self.db.write() as conn:
+            request = self._abolish_request_row(conn, request_id)
+            if request["status"] != "PENDING":
+                raise ApiError(409, "invalid_state",
+                               f"Permintaan berstatus {request['status']}, bukan PENDING.")
+            conn.execute(
+                "UPDATE abolish_requests SET status = 'REJECTED', reviewed_by = ?,"
+                " reviewed_at = ?, reviewer_note = ? WHERE id = ?",
+                (actor["username"], now_iso, note, request_id))
+            self._audit(conn, actor["username"], "abolish.rejected", "abolish_request",
+                        request_id, {"note": note})
+            self._notify_inapp(
+                conn, [request["requester"]],
+                f"Abolish ditolak — {request['doc_code']}",
+                f"Pengajuan abolish {request['doc_code']} — {request['title']} "
+                f"ditolak. Alasan: {note}",
+                "user#dokumen")
+            row = self._abolish_request_row(conn, request_id)
+        return self._abolish_payload_full(row)
+
+    def restore_document(self, actor_name, doc_code):
+        """Kembalikan dokumen yang diabolish ke DOC-CONTROL (kebalikan approve).
+
+        Dipanggil dari daftar arsip Dokumen Control. File diarsipkan dipindah
+        kembali ke nas_path asal; kolom abolished_at/path dikosongkan.
+        """
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        now_iso = clock.iso(self.now())
+        with self.db.write() as conn:
+            doc = self._document(conn, doc_code=doc_code)
+            if not self._is_abolished(doc):
+                raise ApiError(409, "invalid_state",
+                               "Dokumen ini tidak sedang diabolish.")
+            abolished_path = doc["abolished_path"] or ""
+            if not abolished_path:
+                raise ApiError(409, "storage_error",
+                               "Path arsip abolished dokumen ini tidak tercatat; "
+                               "restore tidak bisa dilakukan otomatis.")
+            try:
+                self.storage.restore_file(abolished_path, doc["nas_path"])
+            except StorageError as exc:
+                raise ApiError(409, "storage_error", str(exc))
+            conn.execute(
+                "UPDATE documents SET abolished_at = NULL, abolished_path = '',"
+                " status = 'AVAILABLE', updated_at = ? WHERE id = ?",
+                (now_iso, doc["id"]))
+            conn.execute(
+                "UPDATE abolish_requests SET restored_by = ?, restored_at = ?"
+                " WHERE document_id = ? AND status = 'APPROVED' AND restored_at IS NULL",
+                (actor["username"], now_iso, doc["id"]))
+            self._audit(conn, actor["username"], "document.restored", "document",
+                        doc["id"], {"doc_code": doc["doc_code"],
+                                    "nas_path": doc["nas_path"],
+                                    "from": abolished_path})
+            requester = conn.execute(
+                "SELECT requester FROM abolish_requests"
+                " WHERE document_id = ? AND status = 'APPROVED'"
+                " ORDER BY id DESC LIMIT 1", (doc["id"],)).fetchone()
+            if requester is not None:
+                self._notify_inapp(
+                    conn, [requester["requester"]],
+                    f"Dokumen di-restore — {doc['doc_code']}",
+                    f"Dokumen {doc['doc_code']} — {doc['title']} yang "
+                    "sempat diabolish telah dikembalikan oleh Dokumen "
+                    "Control dan tersedia lagi di DOC-CONTROL.",
+                    "user#dokumen")
+            row = self._document(conn, doc_id=doc["id"])
+        return self._document_payload(row)
+
+    def list_abolished_documents(self, actor_name):
+        """Daftar dokumen yang diabolish (soft delete), untuk halaman arsip DC."""
+        actor = self._actor(actor_name)
+        self._need(actor, "DOC_CONTROL", "ADMIN")
+        rows = self.db.conn().execute(
+            "SELECT * FROM documents" 
+            " WHERE abolished_at IS NOT NULL AND abolished_at <> '' ORDER BY abolished_at DESC")
+        result = []
+        for row in rows:
+            item = self._document_payload(row)
+            item["nas_path"] = row["nas_path"]
+            latest = self.db.conn().execute(
+                "SELECT requester, reason FROM abolish_requests"
+                " WHERE document_id = ? ORDER BY id DESC LIMIT 1",
+                (row["id"],)).fetchone()
+            if latest is not None:
+                item["abolish_requester"] = latest["requester"]
+                item["abolish_reason"] = latest["reason"]
+            result.append(item)
+        return result
+
+    def list_abolish_requests(self, actor_name, scope="pending"):
+        actor = self._actor(actor_name)
+        if scope == "mine":
+            rows = self.db.conn().execute(
+                "SELECT a.*, d.doc_code, d.title, d.nas_path, d.department,"
+                " u.display_name AS requester_name, u.department AS requester_department"
+                " FROM abolish_requests a JOIN documents d ON d.id = a.document_id"
+                " LEFT JOIN users u ON u.username = a.requester"
+                " WHERE a.requester = ? ORDER BY a.id DESC",
+                (actor["username"],)).fetchall()
+        else:
+            self._need(actor, "DOC_CONTROL", "ADMIN")
+            sql = ("SELECT a.*, d.doc_code, d.title, d.nas_path, d.department,"
+                   " u.display_name AS requester_name, u.department AS requester_department"
+                   " FROM abolish_requests a JOIN documents d ON d.id = a.document_id"
+                   " LEFT JOIN users u ON u.username = a.requester")
+            if scope == "pending":
+                sql += " WHERE a.status = 'PENDING'"
+            elif scope != "all":
+                raise ApiError(400, "invalid_input",
+                               "scope harus mine, pending, atau all.")
+            rows = self.db.conn().execute(sql + " ORDER BY a.id DESC").fetchall()
+        return [self._abolish_payload_full(row) for row in rows]
 
     def approve_request(self, actor_name, request_id, token_ttl_hours=None,
                         note=None):
@@ -2977,6 +3295,10 @@ class Gateway:
 
             doc = self._document(conn, doc_id=request["document_id"])
             self._need_department(actor, doc)
+            if self._is_abolished(doc):
+                raise ApiError(409, "invalid_state",
+                               "Dokumen ini sudah diabolish; token tidak "
+                               "bisa di-redeem.")
             session_expires = clock.iso(
                 clock.plus_hours(now, request["duration_hours"]))
             ticket = "TK-" + secrets.token_hex(4).upper()

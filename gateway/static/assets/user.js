@@ -4,6 +4,7 @@
 
 const U = {
   docs: [],
+  abolishes: [],
   requests: [],
   checkouts: [],
   filter: "ALL",
@@ -22,15 +23,17 @@ const DOC_PAGE_SIZE = 10;
 
 async function load(quiet) {
   try {
-    const [documents, requests, checkouts, types, uploads, config] = await Promise.all([
+    const [documents, requests, checkouts, types, uploads, config, abolishes] = await Promise.all([
       api("api/documents"),
       api("api/requests?scope=mine"),
+      api("api/abolish-requests?scope=mine").catch(() => ({ requests: [] })),
       api("api/checkouts?scope=mine"),
       api("api/document-types"),
       api("api/new-documents?scope=mine"),
       api("api/config").catch(() => null),
     ]);
     U.docs = documents.documents || [];
+    U.abolishes = abolishes.requests || [];
     U.requests = requests.requests || [];
     U.checkouts = checkouts.checkouts || [];
     U.types = types.document_types || [];
@@ -138,6 +141,9 @@ function renderDocs() {
       (doc.status === "AVAILABLE"
         ? `<button class="btn primary sm" type="button" data-request="${esc(doc.doc_code)}">Minta edit</button>`
         : '<span class="muted small">menunggu selesai</span>') +
+      (doc.status === "AVAILABLE"
+        ? `<button class="btn danger sm" type="button" data-abolish="${esc(doc.doc_code)}">Ajukan abolish</button>`
+        : "") +
       "</div>";
     return "<tr>" +
       `<td><div class="cell-title mono">${esc(doc.doc_code)} ${recencyBadge(doc)}</div>` +
@@ -313,6 +319,46 @@ function requestEdit(docCode) {
         },
       });
       toast(`Permintaan #${created.id} terkirim. Menunggu persetujuan Dokumen Control.`);
+      await load(true);
+    },
+  });
+}
+
+/* --------------------------------------------------------------- abolish */
+function requestAbolish(docCode) {
+  const doc = U.docs.find((item) => item.doc_code === docCode);
+  if (!doc) return;
+  const duplicate = (U.abolishes || []).find((req) =>
+    req.doc_code === docCode && req.status === "PENDING");
+  if (duplicate) {
+    toast(`Sudah ada pengajuan abolish aktif (#${duplicate.id}) untuk ${docCode}.`, "err");
+    return;
+  }
+  openDialog({
+    title: "Ajukan abolish dokumen",
+    desc: `<strong>${esc(doc.doc_code)}</strong> — ${esc(doc.title)}<br>` +
+      '<span class="muted">Dokumen tidak dihapus permanen. Bila disetujui Dokumen Control, ' +
+      "file dipindah ke arsip (soft delete) dan bisa di-restore bila dibutuhkan kembali.</span>",
+    fields: [
+      {
+        name: "reason",
+        label: "Alasan abolish",
+        type: "textarea",
+        required: true,
+        minlength: 5,
+        maxlength: 500,
+        placeholder: "Contoh: dokumen sudah diganti SOP baru per 1 Januari",
+        hint: "Alasan ini dibaca Dokumen Control sebelum menyetujui.",
+      },
+    ],
+    confirm: "Ajukan abolish",
+    danger: true,
+    onSubmit: async (values) => {
+      const created = await api("api/abolish-requests", {
+        method: "POST",
+        body: { doc_code: docCode, reason: values.reason },
+      });
+      toast(`Pengajuan abolish #${created.id} terkirim. Menunggu persetujuan Dokumen Control.`);
       await load(true);
     },
   });
@@ -710,7 +756,7 @@ function dotForStatus(status) {
 
 function renderHistory() {
   const box = document.getElementById("requestHistory");
-  if (!U.requests.length) {
+  if (!U.requests.length && !(U.abolishes || []).length) {
     box.innerHTML = `<div class="empty"><strong>Belum ada permintaan</strong>` +
       "Mulai dari tombol <em>Minta edit</em> pada daftar dokumen, atau unggah dokumen baru lewat menu <em>Unggah baru</em>.</div>";
     return;
@@ -758,7 +804,24 @@ function renderHistory() {
         ${req.status === "CHECKED_IN" ? '<div class="callout ok" style="margin-top:6px">Revisi sudah masuk ke dokumen otoritatif.</div>' : ""}
       </div>
     </div>`;
-  }).join("") + "</div>";
+  }).join("") + (U.abolishes || []).map((req) => `
+    <div class="tl-item">
+      <div class="tl-rail"><span class="tl-dot ${dotForStatus(req.status)}"></span></div>
+      <div class="tl-body">
+        <div class="row-between">
+          <div><strong class="mono">${esc(req.doc_code)}</strong>
+            <span class="cell-meta">${esc(req.title)}</span></div>
+          ${badge(req.status)}
+        </div>
+        <div class="cell-meta">
+          Pengajuan abolish #${req.id} · ${esc(fmtDate(req.created_at))}
+        </div>
+        <div class="small prewrap" style="margin-top:3px">\u201c${esc(req.reason)}\u201d</div>
+        ${req.reviewer_note ? `<div class="small muted" style="margin-top:2px">Catatan reviewer: ${esc(req.reviewer_note)}</div>` : ""}
+        ${req.status === "APPROVED" ? '<div class="callout" style="margin-top:6px">Abolish disetujui: file dipindah ke arsip (soft delete), bukan dihapus. Dokumen Control bisa me-restore bila dibutuhkan.</div>' : ""}
+        ${req.status === "PENDING" ? '<div class="callout" style="margin-top:6px">Menunggu tinjauan Dokumen Control.</div>' : ""}
+      </div>
+    </div>`).join("") + "</div>";
 }
 
 /* ------------------------------------------------------------------ wiring */
@@ -789,6 +852,8 @@ document.getElementById("docPager").addEventListener("click", (event) => {
 document.getElementById("docRows").addEventListener("click", (event) => {
   const requestBtn = event.target.closest("button[data-request]");
   if (requestBtn) { requestEdit(requestBtn.getAttribute("data-request")); return; }
+  const abolishBtn = event.target.closest("button[data-abolish]");
+  if (abolishBtn) { requestAbolish(abolishBtn.getAttribute("data-abolish")); return; }
   const previewBtn = event.target.closest("button[data-preview-doc]");
   if (previewBtn) {
     const code = previewBtn.getAttribute("data-preview-doc");
@@ -811,6 +876,8 @@ document.getElementById("docViews").addEventListener("click", (event) => {
 document.getElementById("docTree").addEventListener("click", (event) => {
   const requestBtn = event.target.closest("button[data-request]");
   if (requestBtn) { requestEdit(requestBtn.getAttribute("data-request")); return; }
+  const abolishBtn = event.target.closest("button[data-abolish]");
+  if (abolishBtn) { requestAbolish(abolishBtn.getAttribute("data-abolish")); return; }
   const previewBtn = event.target.closest("button[data-preview-doc]");
   if (previewBtn) {
     const code = previewBtn.getAttribute("data-preview-doc");

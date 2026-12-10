@@ -4,9 +4,10 @@ Meniru dua share NAS:
   doc_root       -> DOC-CONTROL : file otoritatif (user: read-only, service: RW)
   work_root      -> WORK-AREA   : <user>/<ticket>/<file> (user: RW)
 
-Plus dua area internal milik service account:
+Plus tiga area internal milik service account:
   versions_root  -> snapshot sebelum file otoritatif ditimpa
   conflicts_root -> file user yang tidak bisa ditulis balik karena konflik
+  abolished_root -> file dokumen yang di-abolish (soft delete), bisa di-restore
 
 Di server asli, class ini cukup diarahkan ke mount point SMB/bind-mount;
 tidak ada perubahan logika.
@@ -88,7 +89,7 @@ def _ticket(name):
 
 class Storage:
     def __init__(self, doc_root, work_root, versions_root, conflicts_root,
-                 archive_root, staging_root=None):
+                 archive_root, staging_root=None, abolished_root=None):
         self.doc_root = Path(doc_root).resolve()
         self.work_root = Path(work_root).resolve()
         self.versions_root = Path(versions_root).resolve()
@@ -97,8 +98,12 @@ class Storage:
         if staging_root is None:
             staging_root = self.doc_root.parent / "internal" / "uploads"
         self.staging_root = Path(staging_root).resolve()
+        if abolished_root is None:
+            abolished_root = self.doc_root.parent / "internal" / "abolished"
+        self.abolished_root = Path(abolished_root).resolve()
         for root in (self.doc_root, self.work_root, self.versions_root,
-                     self.conflicts_root, self.archive_root, self.staging_root):
+                     self.conflicts_root, self.archive_root, self.staging_root,
+                     self.abolished_root):
             root.mkdir(parents=True, exist_ok=True)
 
     def set_roots(self, doc_root=None, work_root=None):
@@ -257,6 +262,57 @@ class Storage:
         target = target_dir / name
         shutil.copy2(source, target)
         return str(Path(username) / _ticket(ticket) / name), sha256_file(target)
+
+    # ----- ABOLISH (SOFT DELETE) ---------------------------------------
+    def abolish_path(self, relative):
+        """Path file di arsip abolished untuk nas_path dokumen."""
+        return _safe_join(self.abolished_root, self.doc_relative(relative))
+
+    def abolish_file(self, nas_path):
+        """Pindah file otoritatif ke arsip abolished. Return path relatifnya.
+
+        File tidak dihapus: dipindah ke <abolished_root>/<nas_path> memakai
+        shutil.move (rename bila satu filesystem), jadi restoretinggal
+        memindahkannya kembali. Folder induk diabolished_root dibuat sesuai
+        struktur asal supaya tidak ada tabrakan nama antar departemen.
+        """
+        relative = self.doc_relative(nas_path)
+        source = self.source_path(relative)
+        target = self.abolish_path(relative)
+        if target.exists():
+            # File dengan path sama sudah pernah diabolish; beri suffix nomor
+            # supaya tidak menimpa arsip sebelumnya.
+            counter = 2
+            while True:
+                candidate = target.with_name(
+                    "%s.%s__%d" % (target.stem, target.suffix.lstrip("."), counter))
+                if not candidate.exists():
+                    target = candidate
+                    break
+                counter += 1
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(target))
+        return target.relative_to(self.abolished_root).as_posix()
+
+    def restore_file(self, abolished_relative, nas_path):
+        """Kembalikan file dari arsip abolished ke posisi asalnya di DOC-CONTROL.
+
+        Folder induk dibuat ulang bila sudah tidak ada. Kalau file dengan nama
+        itu sudah muncul lagi di DOC-CONTROL (mis. unggahan dengan nama sama),
+        restore ditolak supaya tidak menimpa dokumen lain.
+        """
+        relative = self.doc_relative(abolished_relative)
+        source = _safe_join(self.abolished_root, relative)
+        if not source.is_file():
+            raise StorageError("File arsip abolished tidak ditemukan.")
+        target = _safe_join(self.doc_root, self.doc_relative(nas_path))
+        if target.exists():
+            raise StorageError(
+                "File dengan nama itu sudah ada di DOC-CONTROL: "
+                + str(nas_path))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(target))
+        return target
 
     def work_hash(self, work_path):
         path = self.work_file(work_path)

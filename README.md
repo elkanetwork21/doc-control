@@ -251,6 +251,12 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | GET | `/api/requests?scope=mine\|pending\|all` | user / DC | daftar permintaan |
 | POST | `/api/requests/:id/approve` | DC/ADMIN | `{note?}` → token plaintext; masa sesi dihitung saat redeem sesuai `duration_hours` pengajuan |
 | POST | `/api/requests/:id/reject` | DC/ADMIN | `{note}` wajib |
+| POST | `/api/abolish-requests` | user | `{doc_code, reason}` — ajukan abolish (soft delete); alasan wajib, satu pengajuan aktif per dokumen+pengaju |
+| GET | `/api/abolish-requests?scope=mine\|pending\|all` | user / DC | daftar pengajuan abolish |
+| POST | `/api/abolish-requests/:id/approve` | DC/ADMIN | `{note?}` — file dipindah ke arsip internal `abolished/`, dokumen disembunyikan dari daftar |
+| POST | `/api/abolish-requests/:id/reject` | DC/ADMIN | `{note}` wajib — dokumen tetap utuh |
+| GET | `/api/documents/abolished` | DC/ADMIN | arsip dokumen yang diabolish (soft delete) |
+| POST | `/api/documents/:doc_code/restore` | DC/ADMIN | kembalikan file dari arsip ke DOC-CONTROL |
 | POST | `/api/tokens/redeem` | user | `{token}` → checkout + work_path |
 | GET | `/api/checkouts?scope=mine\|active\|all` | user / DC | sesi edit |
 | POST | `/api/checkouts/:id/submit` | pemilik | `{note?}` |
@@ -370,6 +376,16 @@ lokal (`assets/vendor/mammoth.browser.min.js` dan
 `assets/vendor/xlsx.full.min.js`) supaya tetap jalan tanpa internet di NAS.
 Tombol **Buka di tab baru** tersedia dari modal.
 
+- **Abolish dokumen (soft delete)**: pegawai mengajukan abolish dari daftar
+  dokumen (tombol **Ajukan abolish**, alasan wajib) — alurnya sama seperti
+  permintaan edit. Dokumen Control meninjau di antrean **Pengajuan abolish**:
+  bila disetujui, file **dipindah** ke arsip internal `abolished/` (tidak
+  dihapus permanen) dan dokumen disembunyikan dari daftar utama; bila ditolak,
+  dokumen tetap utuh. Semua abolish tercatat di **Arsip abolished** dan bisa
+  di-**restore** kapan saja oleh Dokumen Control (file kembali ke posisi
+  asalnya). Dokumen yang sedang di-checkout tidak bisa diajukan/disetujui
+  abolish-nya, dan dokumen yang sudah diabolish tidak bisa diajukan edit,
+  dipratinjau, atau di-redeem tokennya.
 - Halaman pegawai: kolom **Pratinjau** di daftar dokumen, di daftar unggahan
   (pending memakai file staging, approved memakai dokumen resmi), dan pratinjau
   file yang baru dipilih sebelum diunggah (lokal, tanpa request ke server).
@@ -584,7 +600,7 @@ demo.py                 demo alur lewat API
 gateway/db.py           skema SQLite + koneksi per-thread (BEGIN IMMEDIATE)
 gateway/service.py      aturan: request, token, checkout, submit, expiry
 gateway/antivirus.py    pemindaian ClamAV (clamd/clamscan) untuk unggahan
-gateway/storage.py      operasi file: copy out/in, snapshot, konflik, arsip
+gateway/storage.py      operasi file: copy out/in, snapshot, konflik, arsip, abolish/restore
 gateway/server.py       HTTP API + serve UI
 gateway/worker.py       worker expiry
 client/install-editgw.ps1  pasang protocol handler editgw:// (sekali per PC)

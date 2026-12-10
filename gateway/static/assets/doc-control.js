@@ -8,6 +8,8 @@ const D = {
   all: [],
   audit: [],
   newDocs: [],
+  abolishes: [],
+  abolished: [],
   tokens: [],
   folders: [],
   departments: [],
@@ -21,7 +23,7 @@ const D = {
 
 async function load(quiet) {
   try {
-    const [pending, active, all, audit, newDocs, tokens, folders, tree, departments, config] = await Promise.all([
+    const [pending, active, all, audit, newDocs, tokens, folders, tree, departments, config, abolishes, abolished] = await Promise.all([
       api("api/requests?scope=pending"),
       api("api/checkouts?scope=active"),
       api("api/requests?scope=all"),
@@ -32,6 +34,8 @@ async function load(quiet) {
       api("api/document-tree"),
       api("api/departments"),
       api("api/config").catch(() => null),
+      api("api/abolish-requests?scope=pending").catch(() => ({ requests: [] })),
+      api("api/documents/abolished").catch(() => ({ documents: [] })),
     ]);
     D.pending = pending.requests || [];
     D.active = active.checkouts || [];
@@ -42,6 +46,8 @@ async function load(quiet) {
     D.folders = folders.folders || [];
     D.tree = tree || null;
     D.departments = departments.departments || [];
+    D.abolishes = abolishes.requests || [];
+    D.abolished = abolished.documents || [];
     if (config && typeof config === "object") App.config = config;
     render();
   } catch (err) {
@@ -56,6 +62,8 @@ function render() {
   renderUnusedTokens();
   renderTree();
   renderActive();
+  renderAbolishQueue();
+  renderAbolished();
   renderHistory();
   renderAudit();
   renderTokenPanel();
@@ -192,6 +200,108 @@ function scanLabel(scan) {
   if (s.status === "UNAVAILABLE") return "Pemindaian: pemindai tidak tersedia";
   if (s.status === "SKIPPED") return "Pemindaian: dilewati (pemindai mati)";
   return "Pemindaian: belum dipindai";
+}
+
+/* -------------------------------------------------------------- abolish */
+function findAbolish(id) {
+  return (D.abolishes || []).find((r) => r.id === id) || { id: id, doc_code: "#" + id, requester: "-" };
+}
+
+function renderAbolishQueue() {
+  const box = document.getElementById("abolishQueue");
+  const count = document.getElementById("abolishCount");
+  if (!box) return;
+  if (count) count.textContent = D.abolishes.length ? (D.abolishes.length + " menunggu") : "";
+  if (!D.abolishes.length) {
+    box.innerHTML = '<div class="empty"><strong>Tidak ada pengajuan abolish</strong></div>';
+    return;
+  }
+  box.innerHTML = D.abolishes.map((r) => `
+    <article class="queue-item">
+      <div class="avatar">${esc(initials(personName(r)))}</div>
+      <div class="queue-body">
+        <div class="row-between">
+          <div><strong class="mono">${esc(r.doc_code)}</strong>
+            <span class="cell-meta">${esc(r.title)}</span></div>
+          ${badge("PENDING")}
+        </div>
+        <div class="cell-meta">#${r.id} \u00b7 ${esc(personLabel(r))} \u00b7 ${esc(fmtDate(r.created_at))}</div>
+        <p class="queue-reason">\u201c${esc(r.reason)}\u201d</p>
+      </div>
+      <div class="queue-actions">
+        <button class="btn sm" type="button" data-preview-doc="${esc(r.doc_code)}">Pratinjau</button>
+        <button class="btn danger sm" type="button" data-approve-abolish="${r.id}">Setujui abolish</button>
+        <button class="btn sm" type="button" data-reject-abolish="${r.id}">Tolak</button>
+      </div>
+    </article>`).join("");
+}
+
+function approveAbolish(id) {
+  const req = findAbolish(id);
+  openDialog({
+    title: "Setujui abolish #" + id,
+    desc: `<strong class="mono">${esc(req.doc_code)}</strong> untuk <strong>${esc(personLabel(req))}</strong><br>` +
+      '<span class="muted">File dipindah ke arsip internal (soft delete), bukan dihapus. ' +
+      "Dokumen bisa di-restore dari daftar arsip dibawah.</span>",
+    fields: [{ name: "note", label: "Catatan untuk pemohon (opsional)", type: "textarea", rows: 2 }],
+    confirm: "Setujui abolish",
+    danger: true,
+    onSubmit: async (values) => {
+      await api(`api/abolish-requests/${id}/approve`, { method: "POST", body: { note: values.note } });
+      toast(`Abolish #${id} disetujui. File ${req.doc_code} dipindah ke arsip.`);
+      await load(true);
+    },
+  });
+}
+
+function rejectAbolish(id) {
+  const req = findAbolish(id);
+  openDialog({
+    title: "Tolak abolish #" + id,
+    desc: `<strong class="mono">${esc(req.doc_code)}</strong> dari <strong>${esc(personLabel(req))}</strong>`,
+    fields: [{ name: "note", label: "Alasan penolakan", type: "textarea", required: true, placeholder: "Contoh: dokumen masih berlaku" }],
+    confirm: "Tolak pengajuan",
+    danger: true,
+    onSubmit: async (values) => {
+      await api(`api/abolish-requests/${id}/reject`, { method: "POST", body: { note: values.note } });
+      toast(`Pengajuan abolish #${id} ditolak.`);
+      await load(true);
+    },
+  });
+}
+
+function renderAbolished() {
+  const tbody = document.getElementById("abolishedRows");
+  const count = document.getElementById("abolishedCount");
+  if (!tbody) return;
+  if (count) count.textContent = D.abolished.length ? (D.abolished.length + " dokumen") : "";
+  if (!D.abolished.length) {
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty">Belum ada dokumen yang diabolish.</div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = D.abolished.map((doc) => `
+    <tr>
+      <td><div class="cell-title mono">${esc(doc.doc_code)}</div><div class="cell-meta">${esc(doc.title)} \u00b7 ${esc(doc.nas_path || "")}</div></td>
+      <td class="cell-meta nowrap">${esc(fmtDate(doc.abolished_at))}</td>
+      <td>${esc(doc.abolish_requester || "\u2014")}</td>
+      <td class="cell-meta prewrap">${esc(doc.abolish_reason || "\u2014")}</td>
+      <td class="right"><button class="btn primary sm" type="button" data-restore="${esc(doc.doc_code)}">Restore</button></td>
+    </tr>`).join("");
+}
+
+function restoreDocument(docCode) {
+  const doc = (D.abolished || []).find((d) => d.doc_code === docCode) || { doc_code: docCode };
+  openDialog({
+    title: "Restore dokumen?",
+    desc: `File <span class="mono">${esc(docCode)}</span> akan dipindah kembali ke DOC-CONTROL dan tampil lagi di daftar dokumen.`,
+    fields: [],
+    confirm: "Ya, restore",
+    onSubmit: async () => {
+      await api(`api/documents/${encodeURIComponent(docCode)}/restore`, { method: "POST", body: {} });
+      toast(`Dokumen ${docCode} di-restore.`);
+      await load(true);
+    },
+  });
 }
 
 function renderNewDocs() {
@@ -617,6 +727,20 @@ function renderAudit() {
 }
 
 /* ------------------------------------------------------------------ wiring */
+document.addEventListener("click", (event) => {
+  const abolishApprove = event.target.closest("button[data-approve-abolish]");
+  if (abolishApprove) { approveAbolish(Number(abolishApprove.getAttribute("data-approve-abolish"))); return; }
+  const abolishReject = event.target.closest("button[data-reject-abolish]");
+  if (abolishReject) { rejectAbolish(Number(abolishReject.getAttribute("data-reject-abolish"))); return; }
+  const restoreBtn = event.target.closest("button[data-restore]");
+  if (restoreBtn) { restoreDocument(restoreBtn.getAttribute("data-restore")); return; }
+  const abolishPreview = event.target.closest("button[data-preview-doc]");
+  if (abolishPreview && event.target.closest("#abolishQueue")) {
+    const code = abolishPreview.getAttribute("data-preview-doc");
+    openPreviewFromUrl("api/documents/" + encodeURIComponent(code) + "/preview", code);
+  }
+});
+
 document.getElementById("queue").addEventListener("click", (event) => {
   const previewBtn = event.target.closest("button[data-preview-doc]");
   if (previewBtn) {

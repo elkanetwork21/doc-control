@@ -39,7 +39,13 @@ CREATE TABLE IF NOT EXISTS documents (
     status       TEXT NOT NULL DEFAULT 'AVAILABLE'
                  CHECK (status IN ('AVAILABLE', 'CHECKED_OUT')),
     created_at   TEXT NOT NULL,
-    updated_at   TEXT NOT NULL DEFAULT ''
+    updated_at   TEXT NOT NULL DEFAULT '',
+    -- Soft delete (abolish): abolished_at terisi = dokumen diarsipkan dan
+    -- disembunyikan dari daftar, abolished_path menunjuk file di arsip
+    -- internal supaya bisa di-restore. Status sengaja tidak berubah supaya
+    -- DB lama (CHECK constraint status) tetap kompatibel tanpa rebuild.
+    abolished_at TEXT,
+    abolished_path TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS requests (
@@ -142,6 +148,26 @@ CREATE TABLE IF NOT EXISTS new_document_requests (
     created_at       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ndr_by_status ON new_document_requests(status);
+
+-- Permintaan abolish (soft delete) dokumen yang sudah terdaftar. File tidak
+-- dihapus: saat disetujui, file dipindah ke arsip internal dan baris dokumen
+-- ditandai ABOLISHED supaya bisa di-restore.
+CREATE TABLE IF NOT EXISTS abolish_requests (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id    INTEGER NOT NULL REFERENCES documents(id),
+    requester      TEXT NOT NULL REFERENCES users(username),
+    reason         TEXT NOT NULL,
+    status         TEXT NOT NULL DEFAULT 'PENDING'
+                   CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED')),
+    reviewed_by    TEXT REFERENCES users(username),
+    reviewed_at    TEXT,
+    reviewer_note  TEXT,
+    restored_by    TEXT REFERENCES users(username),
+    restored_at    TEXT,
+    original_path  TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS abolish_by_doc ON abolish_requests(document_id, status);
 
 -- Notifikasi di dalam aplikasi untuk Dokumen Control dan pegawai.
 CREATE TABLE IF NOT EXISTS notifications (
@@ -247,6 +273,40 @@ class Database:
                         f"ALTER TABLE new_document_requests ADD COLUMN {column} {ddl}")
                 except sqlite3.OperationalError:
                     pass
+            # Migrasi DB lama: kolom soft-delete abolish pada dokumen.
+            # Penanda abolish adalah abolished_at (bukan status baru), jadi
+            # CHECK constraint status di DB lama tidak perlu diubah.
+            try:
+                conn.execute(
+                    "ALTER TABLE documents ADD COLUMN abolished_at TEXT")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute(
+                    "ALTER TABLE documents ADD COLUMN abolished_path"
+                    " TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("""CREATE TABLE IF NOT EXISTS abolish_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    document_id INTEGER NOT NULL REFERENCES documents(id),
+                    requester TEXT NOT NULL REFERENCES users(username),
+                    reason TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'PENDING'
+                        CHECK (status IN ('PENDING','APPROVED','REJECTED','CANCELLED')),
+                    reviewed_by TEXT REFERENCES users(username),
+                    reviewed_at TEXT,
+                    reviewer_note TEXT,
+                    restored_by TEXT REFERENCES users(username),
+                    restored_at TEXT,
+                    original_path TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL)""")
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS abolish_by_doc"
+                    " ON abolish_requests(document_id, status)")
+            except sqlite3.OperationalError:
+                pass
             conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
                 token TEXT PRIMARY KEY,
                 username TEXT NOT NULL REFERENCES users(username),

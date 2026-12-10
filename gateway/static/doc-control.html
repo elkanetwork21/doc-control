@@ -133,6 +133,32 @@
       <div id="newDocQueue"></div>
     </section>
 
+    <section class="card" data-view="permintaan">
+      <div class="card-head">
+        <h2>Pengajuan abolish dokumen</h2>
+        <span class="hint" id="abolishCount"></span>
+      </div>
+      <p class="small muted" style="margin:0 0 10px">
+        Abolish = soft delete: file dipindah ke arsip internal dan dokumen
+        disembunyikan dari daftar. Tidak ada file yang dihapus permanen —
+        dokumen bisa di-restore dari daftar arsip di bawah kapan saja.
+      </p>
+      <div id="abolishQueue"></div>
+    </section>
+
+    <section class="card" data-view="permintaan">
+      <div class="card-head">
+        <h2>Arsip abolished</h2>
+        <span class="hint" id="abolishedCount"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Dokumen</th><th>Diabolish</th><th>Oleh</th><th>Alasan</th><th class="right">Aksi</th></tr></thead>
+          <tbody id="abolishedRows"></tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="card" data-view="penjelajah">
       <div class="card-head">
         <h2>Penjelajah dokumen (DOC-CONTROL)</h2>
@@ -255,6 +281,6 @@
 <script src="assets/vendor/xlsx.full.min.js?v=27"></script>
 <script src="assets/app.js?v=27"></script>
 <script src="assets/pwa-install.js?v=27"></script>
-<script src="assets/doc-control.js?v=27"></script>
+<script src="assets/doc-control.js?v=28"></script>
 </body>
 </html>

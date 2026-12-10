@@ -550,6 +550,35 @@ class Api:
         return self.gateway.reject_new_document(
             actor, int(request_id), body.get("note", ""))
 
+    # ----- ABOLISH (SOFT DELETE) ------------------------------------
+    @route("POST", r"^/api/abolish-requests$")
+    def create_abolish(self, actor, body, params):
+        return self.gateway.create_abolish_request(
+            actor, body.get("doc_code"), body.get("reason"))
+
+    @route("GET", r"^/api/abolish-requests$")
+    def abolish_requests_list(self, actor, body, params):
+        scope = (params.get("scope") or ["pending"])[0]
+        return {"requests": self.gateway.list_abolish_requests(actor, scope)}
+
+    @route("POST", r"^/api/abolish-requests/(?P<request_id>\d+)/approve$")
+    def approve_abolish(self, actor, body, params, request_id):
+        return self.gateway.approve_abolish(
+            actor, int(request_id), body.get("note"))
+
+    @route("POST", r"^/api/abolish-requests/(?P<request_id>\d+)/reject$")
+    def reject_abolish(self, actor, body, params, request_id):
+        return self.gateway.reject_abolish(
+            actor, int(request_id), body.get("note"))
+
+    @route("GET", r"^/api/documents/abolished$")
+    def abolished_documents(self, actor, body, params):
+        return {"documents": self.gateway.list_abolished_documents(actor)}
+
+    @route("POST", r"^/api/documents/(?P<doc_code>[A-Za-z0-9_-]+)/restore$")
+    def restore_document(self, actor, body, params, doc_code):
+        return self.gateway.restore_document(actor, doc_code)
+
     @route("GET", r"^/api/document-folders$")
     def document_folders(self, actor, body, params):
         return {"folders": self.gateway.list_doc_folders(actor)}
