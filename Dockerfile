@@ -6,6 +6,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 COPY gateway ./gateway
+COPY client ./client
 COPY run.py demo.py ./
 
 # /data/shares/DOC-CONTROL dan /data/shares/WORK-AREA adalah mount point.

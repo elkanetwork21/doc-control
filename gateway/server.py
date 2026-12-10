@@ -330,6 +330,17 @@ class Api:
     def users(self, actor, body, params):
         return {"users": self.gateway.list_users(actor)}
 
+    @route("GET", r"^/api/users/template$")
+    def user_template(self, actor, body, params):
+        result = self.gateway.user_template_csv(actor)
+        return DownloadResponse(result["filename"], result["data"],
+                                "text/csv; charset=utf-8")
+
+    @route("POST", r"^/api/users/import$")
+    def import_users(self, actor, body, params):
+        return self.gateway.import_users(
+            actor, (body or {}).get("content_base64"))
+
     @route("POST", r"^/api/users$")
     def create_user(self, actor, body, params):
         return self.gateway.create_user(

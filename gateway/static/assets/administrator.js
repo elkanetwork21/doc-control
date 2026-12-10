@@ -927,6 +927,57 @@ if (addUserBtn) {
   addUserBtn.addEventListener("click", () => openUserDialog());
 }
 
+const userTemplateBtn = document.getElementById("userTemplateBtn");
+if (userTemplateBtn) {
+  userTemplateBtn.addEventListener("click", async () => {
+    try {
+      const name = await downloadFromApi("api/users/template", "template-pengguna.csv");
+      toast("Template diunduh: " + name, "ok");
+    } catch (err) {
+      toast(err.message || "Gagal mengunduh template.", "err");
+    }
+  });
+}
+
+const userImportBtn = document.getElementById("userImportBtn");
+const userImportFile = document.getElementById("userImportFile");
+if (userImportBtn && userImportFile) {
+  userImportBtn.addEventListener("click", () => {
+    userImportFile.value = "";
+    userImportFile.click();
+  });
+  userImportFile.addEventListener("change", async () => {
+    const file = userImportFile.files && userImportFile.files[0];
+    if (!file) return;
+    const status = document.getElementById("userImportStatus");
+    userImportBtn.disabled = true;
+    if (status) status.textContent = "Mengimpor " + file.name + "…";
+    try {
+      const content = await readFileBase64(file);
+      const result = await api("api/users/import", {
+        method: "POST",
+        body: { content_base64: content },
+      });
+      const summary = `${result.created.length} dibuat, ${result.skipped.length} dilewati, ` +
+        `${result.errors.length} gagal`;
+      if (status) status.textContent = "Impor selesai: " + summary + ".";
+      toast("Impor pengguna: " + summary + ".", result.errors.length ? "err" : "ok");
+      if (result.created.length) await load();
+      if (result.errors.length) {
+        const detail = result.errors.slice(0, 3).map((item) =>
+          `baris ${item.row}${item.username ? " (" + item.username + ")" : ""}: ${item.message}`).join("; ");
+        toast("Gagal: " + detail, "err");
+      }
+    } catch (err) {
+      if (status) status.textContent = "Gagal impor: " + (err.message || err);
+      toast(err.message || "Gagal impor pengguna.", "err");
+    } finally {
+      userImportBtn.disabled = false;
+      userImportFile.value = "";
+    }
+  });
+}
+
 const addDeptBtn = document.getElementById("addDeptBtn");
 if (addDeptBtn) {
   addDeptBtn.addEventListener("click", () => openDepartmentDialog());

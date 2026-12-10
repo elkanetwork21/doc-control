@@ -51,6 +51,9 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
   upload.
 - Ganti password sendiri dari halaman pegawai; admin wajib mengisi password
   dan departemen saat menambah pengguna.
+- Impor pengguna massal dari halaman IT: unduh template CSV, isi datanya, lalu
+  unggah kembali. Baris contoh (`contoh.user`) dilewati otomatis, username yang
+  sudah ada tidak ditimpa, dan hasil per baris dilaporkan (dibuat/dilewati/gagal).
 - Penjelajah dokumen untuk Dokumen Control: buka file (PDF/gambar/Office
   tampil di tab), buat folder, ganti nama folder/file, dan pindah file antar
   folder. Path dokumen di database ikut diperbarui.
@@ -257,6 +260,8 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | POST | `/api/db/query` | ADMIN | `{sql}` — SELECT/PRAGMA/WITH atau INSERT/UPDATE/DELETE |
 | GET | `/api/db/backup` | ADMIN | unduh snapshot database `.db` |
 | POST | `/api/db/restore` | ADMIN | `{filename, content_base64}` — restore + snapshot pengaman otomatis |
+| GET | `/api/users/template` | ADMIN | unduh template CSV impor pengguna (header + baris contoh) |
+| POST | `/api/users/import` | ADMIN | `{content_base64}` — buat pengguna dari CSV; lewati username yang sudah ada |
 
 Contoh:
 

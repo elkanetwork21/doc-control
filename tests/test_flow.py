@@ -365,7 +365,7 @@ class GatewayCase(unittest.TestCase):
 
         status, _, admin = self.page("/administrator")
         self.assertIn("data-db-backup", admin)
-        self.assertIn("assets/theme.js?v=26", admin)
+        self.assertIn("assets/theme.js?v=27", admin)
 
         status, content_type, body = self.page("/assets/app.css")
         self.assertEqual(status, 200)
@@ -1278,6 +1278,45 @@ class GatewayCase(unittest.TestCase):
         forbidden = self.call("POST", "/api/db/query", "it", {
             "sql": "DROP TABLE users"}, expect=400)
         self.assertEqual(forbidden["error"], "forbidden_query")
+
+    def test_40_template_dan_impor_pengguna(self):
+        status, headers, template = self.raw("/api/users/template", "it")
+        self.assertEqual(status, 200)
+        self.assertIn("attachment", headers.get("Content-Disposition", ""))
+        text = template.decode("utf-8-sig")
+        self.assertTrue(text.startswith(
+            "username,display_name,email,role,department,password"))
+        self.assertIn("contoh.user", text)
+
+        csv_text = (
+            "username,display_name,email,role,department,password\n"
+            "rina,Rina Marlina,rina@contoh.local,USER,FIN,rahasia123\n"
+            "contoh.user,Contoh Pengguna,contoh@contoh.local,USER,FIN,password123\n"
+            "budi,Budi Duplikat,budi@contoh.local,USER,FIN,rahasia123\n"
+            "tono,Tono Salah,tono@contoh.local,USER,XX,rahasia123\n")
+        result = self.call("POST", "/api/users/import", "it", {
+            "content_base64": base64.b64encode(csv_text.encode("utf-8")).decode("ascii")})
+        self.assertEqual([item["username"] for item in result["created"]], ["rina"])
+        self.assertEqual([item["username"] for item in result["skipped"]],
+                         ["contoh.user", "budi"])
+        self.assertEqual(len(result["errors"]), 1)
+        self.assertEqual(result["errors"][0]["username"], "tono")
+
+        # Password dan departemen dari template langsung bisa dipakai login.
+        login = self.call("POST", "/api/login", None,
+                          {"username": "rina", "password": "rahasia123"})
+        self.assertEqual(login["user"]["department"], "FIN")
+        self.assertIn("USER_IMPORT", self.audit_actions())
+
+        status, _, admin = self.page("/administrator")
+        self.assertEqual(status, 200)
+        self.assertIn("userTemplateBtn", admin)
+        self.assertIn("userImportBtn", admin)
+
+        invalid = self.call("POST", "/api/users/import", "budi", {
+            "content_base64": base64.b64encode(csv_text.encode("utf-8")).decode("ascii")},
+            expect=403)
+        self.assertEqual(invalid["error"], "forbidden")
 
 
 if __name__ == "__main__":

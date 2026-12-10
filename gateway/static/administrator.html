@@ -12,10 +12,10 @@
     document.write('<base href="' + base + '">');
   })();
 </script>
-<link rel="stylesheet" href="assets/app.css?v=26">
+<link rel="stylesheet" href="assets/app.css?v=27">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#2563eb">
-<script src="assets/theme.js?v=26"></script>
+<script src="assets/theme.js?v=27"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="EditGW">
@@ -397,8 +397,16 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
         <h2>Pengguna &amp; peran</h2>
         <span class="hint" id="userCount"></span>
         <span class="spacer"></span>
+        <button class="btn sm" type="button" id="userTemplateBtn">Unduh template CSV</button>
+        <button class="btn sm" type="button" id="userImportBtn">Impor pengguna</button>
+        <input type="file" id="userImportFile" accept=".csv,text/csv" hidden>
         <button class="btn primary sm" type="button" id="addUserBtn">Tambah pengguna</button>
       </div>
+      <p class="hint" style="padding:0 1rem .75rem">
+        Impor memakai file CSV hasil template. Baris contoh (<code>contoh.user</code>)
+        dilewati otomatis, dan username yang sudah ada tidak ditimpa.
+        <span id="userImportStatus"></span>
+      </p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Username</th><th>Nama</th><th>Email</th><th>Peran</th><th>Departemen</th><th>Status</th><th class="right">Aksi</th></tr></thead>
@@ -589,10 +597,10 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
 
 <dialog id="dlg"></dialog>
 
-<script src="assets/vendor/mammoth.browser.min.js?v=26"></script>
-<script src="assets/vendor/xlsx.full.min.js?v=26"></script>
-<script src="assets/app.js?v=26"></script>
-<script src="assets/pwa-install.js?v=26"></script>
-<script src="assets/administrator.js?v=26"></script>
+<script src="assets/vendor/mammoth.browser.min.js?v=27"></script>
+<script src="assets/vendor/xlsx.full.min.js?v=27"></script>
+<script src="assets/app.js?v=27"></script>
+<script src="assets/pwa-install.js?v=27"></script>
+<script src="assets/administrator.js?v=27"></script>
 </body>
 </html>

@@ -6,7 +6,9 @@ Semua perubahan state yang menyentuh file dilakukan dalam satu transaksi DB
 menang.
 """
 import base64
+import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -28,6 +30,14 @@ TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # tanpa I, O, 0, 1
 MAX_DURATION_HOURS = 168.0
 MAX_REASON_LEN = 500
 MIN_PASSWORD_LEN = 6
+# Kolom template impor pengguna, urutannya dipakai juga oleh file CSV.
+USER_TEMPLATE_COLUMNS = ("username", "display_name", "email", "role",
+                         "department", "password")
+# Baris contoh di template; username berawalan "contoh." dilewati saat impor.
+USER_TEMPLATE_SAMPLE = ("contoh.user", "Contoh Pengguna",
+                        "contoh@perusahaan.local", "USER", "FIN",
+                        "password123")
+MAX_IMPORT_USERS = 500
 DEPARTMENT_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{1,19}$")
 DOC_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$")
 
@@ -2266,6 +2276,87 @@ class Gateway:
                            "Nonaktifkan saja.")
         self._audit(self.db.conn(), actor["username"], "USER_DELETE", "user", username, {})
         return {"username": username, "deleted": True}
+
+    # ------------------------------------------- template & impor pengguna
+    def user_template_csv(self, actor_name):
+        """Template CSV berisi header + satu baris contoh untuk diisi IT."""
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        buffer = io.StringIO(newline="")
+        writer = csv.writer(buffer)
+        writer.writerow(USER_TEMPLATE_COLUMNS)
+        writer.writerow(USER_TEMPLATE_SAMPLE)
+        # BOM supaya Excel membaca UTF-8 (nama beraksen) dengan benar.
+        return {"filename": "template-pengguna.csv",
+                "data": b"\xef\xbb\xbf" + buffer.getvalue().encode("utf-8")}
+
+    def import_users(self, actor_name, content_base64=None):
+        """Buat pengguna dari file CSV hasil template (sebagian boleh gagal)."""
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        if not content_base64:
+            raise ApiError(400, "invalid_input", "File template belum dipilih.")
+        try:
+            raw = base64.b64decode(content_base64)
+        except Exception:
+            raise ApiError(400, "invalid_file", "Isi file bukan base64 yang valid.")
+        if len(raw) > 2 * 1024 * 1024:
+            raise ApiError(400, "invalid_file", "Ukuran file maksimal 2 MB.")
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            # CSV dari Excel lama kadang masih Windows-1252.
+            text = raw.decode("cp1252", "replace")
+
+        reader = csv.DictReader(io.StringIO(text))
+        headers = [(name or "").strip().lower()
+                   for name in (reader.fieldnames or [])]
+        missing = [name for name in USER_TEMPLATE_COLUMNS if name not in headers]
+        if missing:
+            raise ApiError(400, "invalid_template",
+                           "Kolom wajib tidak ditemukan: " + ", ".join(missing))
+
+        created, skipped, errors = [], [], []
+        total = 0
+        for index, row in enumerate(reader, start=2):
+            values = {(key or "").strip().lower(): (value or "").strip()
+                      for key, value in row.items() if isinstance(key, str)}
+            username = values.get("username", "")
+            if not any(values.values()):
+                continue  # baris kosong
+            total += 1
+            if total > MAX_IMPORT_USERS:
+                errors.append({"row": index, "username": username,
+                               "message": f"Maksimal {MAX_IMPORT_USERS} baris "
+                                          "sekali impor; sisanya belum diproses."})
+                break
+            if username.lower().startswith("contoh."):
+                skipped.append({"row": index, "username": username,
+                                "reason": "baris contoh template"})
+                continue
+            role = (values.get("role") or "USER").upper()
+            existing = self.db.conn().execute(
+                "SELECT 1 FROM users WHERE username = ?", (username,)).fetchone()
+            if existing:
+                skipped.append({"row": index, "username": username,
+                                "reason": "username sudah ada"})
+                continue
+            try:
+                user = self.create_user(
+                    actor["username"], username, values.get("display_name"),
+                    values.get("email") or None, role,
+                    values.get("password"), values.get("department"))
+                created.append({"row": index, "username": user["username"]})
+            except ApiError as exc:
+                errors.append({"row": index, "username": username,
+                               "message": exc.message})
+
+        self._audit(self.db.conn(), actor["username"], "USER_IMPORT", "user",
+                    "template-pengguna.csv",
+                    {"created": len(created), "skipped": len(skipped),
+                     "errors": len(errors)})
+        return {"created": created, "skipped": skipped, "errors": errors,
+                "total": total}
 
     def change_password(self, actor_name, current_password, new_password):
         """Ganti password akun sendiri (tanpa perlu role ADMIN)."""
