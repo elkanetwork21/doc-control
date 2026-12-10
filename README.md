@@ -26,6 +26,9 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
   di folder `backups` sebelum menimpa data.
 - Query SQL penuh dari halaman IT: SELECT/PRAGMA/WITH untuk membaca, serta
   INSERT/UPDATE/DELETE untuk CRUD data (satu statement per eksekusi).
+- Tema terang/gelap di semua halaman (login, setup, pegawai, Dokumen Control,
+  dan IT). Pilihan disimpan di browser; bila belum memilih, mengikuti tema sistem.
+  Tombol backup database juga tersedia langsung di kepala halaman IT.
 - Checkout: file otoritatif disalin ke `WORK-AREA/<user>/<ticket>/` + hash dasar.
 - Anti double-checkout: partial unique index di DB
   (`UNIQUE(document_id) WHERE status='ACTIVE'`) — bukan cek-if di aplikasi.

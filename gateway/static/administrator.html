@@ -12,9 +12,10 @@
     document.write('<base href="' + base + '">');
   })();
 </script>
-<link rel="stylesheet" href="assets/app.css?v=23">
+<link rel="stylesheet" href="assets/app.css?v=24">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#2563eb">
+<script src="assets/theme.js?v=24"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="EditGW">
@@ -146,6 +147,8 @@
           Halaman ini tidak dipakai untuk menyetujui dokumen — itu wewenang Dokumen Control.
         </p>
       </div>
+      <span class="spacer"></span>
+      <button class="btn" type="button" data-db-backup>Unduh backup database</button>
     </div>
 
     <div class="kpis" id="kpis" data-view="ringkasan"></div>
@@ -249,7 +252,11 @@
           dan mengembalikan dokumen ke status tersedia. Worker juga menjalankan ini otomatis
           setiap menit, jadi tombol ini hanya untuk memaksa pembersihan sekarang.
         </p>
-        <button class="btn primary" type="button" id="expireBtn">Jalankan expire sweep</button>
+        <div class="row mt-3">
+          <button class="btn primary" type="button" id="expireBtn">Jalankan expire sweep</button>
+          <button class="btn" type="button" data-db-backup>Backup database</button>
+          <a class="btn ghost" href="#database">Restore…</a>
+        </div>
       </section>
     </div>
 
@@ -516,7 +523,7 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
         </div>
       </div>
       <div class="toolbar mb-3">
-        <button class="btn sm" type="button" id="dbBackupBtn">Unduh backup .db</button>
+        <button class="btn sm" type="button" id="dbBackupBtn" data-db-backup>Unduh backup .db</button>
         <input id="dbRestoreFile" type="file" accept=".db,application/x-sqlite3"
                aria-label="File backup database" class="max-w-[240px]">
         <button class="btn danger sm" type="button" id="dbRestoreBtn" disabled>Restore database</button>
@@ -582,10 +589,10 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
 
 <dialog id="dlg"></dialog>
 
-<script src="assets/vendor/mammoth.browser.min.js?v=23"></script>
-<script src="assets/vendor/xlsx.full.min.js?v=23"></script>
-<script src="assets/app.js?v=23"></script>
-<script src="assets/pwa-install.js?v=23"></script>
-<script src="assets/administrator.js?v=23"></script>
+<script src="assets/vendor/mammoth.browser.min.js?v=24"></script>
+<script src="assets/vendor/xlsx.full.min.js?v=24"></script>
+<script src="assets/app.js?v=24"></script>
+<script src="assets/pwa-install.js?v=24"></script>
+<script src="assets/administrator.js?v=24"></script>
 </body>
 </html>

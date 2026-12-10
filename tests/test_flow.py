@@ -363,10 +363,19 @@ class GatewayCase(unittest.TestCase):
             self.assertIn("text/html", content_type, path)
             self.assertIn(marker, body, path)
 
+        status, _, admin = self.page("/administrator")
+        self.assertIn("data-db-backup", admin)
+        self.assertIn("assets/theme.js?v=24", admin)
+
         status, content_type, body = self.page("/assets/app.css")
         self.assertEqual(status, 200)
         self.assertIn("text/css", content_type)
         self.assertIn(".badge", body)
+        self.assertIn('html[data-theme="dark"]', body)
+
+        status, content_type, _ = self.page("/assets/theme.js")
+        self.assertEqual(status, 200)
+        self.assertIn("javascript", content_type)
 
         status, content_type, _ = self.page("/assets/app.js")
         self.assertEqual(status, 200)

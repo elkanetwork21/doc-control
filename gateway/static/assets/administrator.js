@@ -1230,8 +1230,8 @@ function readFileBase64(file) {
   });
 }
 
-async function downloadDbBackup() {
-  const button = document.getElementById("dbBackupBtn");
+async function downloadDbBackup(event) {
+  const button = (event && event.currentTarget) || document.getElementById("dbBackupBtn");
   if (button) button.disabled = true;
   try {
     const name = await downloadFromApi("api/db/backup", "editgateway-backup.db");
@@ -1281,8 +1281,8 @@ const dbTableSel = document.getElementById("dbTable");
 if (dbTableSel) dbTableSel.addEventListener("change", loadDbTable);
 const dbRunBtn = document.getElementById("dbRunBtn");
 if (dbRunBtn) dbRunBtn.addEventListener("click", runDbQuery);
-const dbBackupBtn = document.getElementById("dbBackupBtn");
-if (dbBackupBtn) dbBackupBtn.addEventListener("click", downloadDbBackup);
+document.querySelectorAll("[data-db-backup]").forEach((button) =>
+  button.addEventListener("click", downloadDbBackup));
 const dbRestoreFile = document.getElementById("dbRestoreFile");
 if (dbRestoreFile) dbRestoreFile.addEventListener("change", () => {
   const button = document.getElementById("dbRestoreBtn");
