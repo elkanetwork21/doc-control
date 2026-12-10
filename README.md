@@ -12,7 +12,11 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
 
 - Permintaan edit → approve/reject oleh `DOC_CONTROL` (alasan wajib saat reject).
 - Token `DC-XXXX-XXXX-XXXX`: acak, disimpan sebagai hash, **sekali pakai**,
-  terikat ke pemohon, punya masa berlaku, bisa dicabut.
+  terikat ke pemohon, dan bisa dicabut. Masa sesi dihitung sejak token
+  di-redeem memakai durasi yang diajukan pegawai, jadi token tidak kedaluwarsa
+  sebelum sempat dipakai dan Dokumen Control tidak perlu memilih waktu lagi.
+- Notifikasi email (SMTP) yang bisa diatur IT: pengajuan baru masuk ke email
+  akun Dokumen Control, dan token dikirim ke email pegawai saat disetujui.
 - Checkout: file otoritatif disalin ke `WORK-AREA/<user>/<ticket>/` + hash dasar.
 - Anti double-checkout: partial unique index di DB
   (`UNIQUE(document_id) WHERE status='ACTIVE'`) — bukan cek-if di aplikasi.
@@ -164,7 +168,12 @@ role check dan penolakan traversal), halaman per peran, dan aset statis.
 ```
 request:  PENDING ──approve──▶ APPROVED ──redeem──▶ REDEEMED ──submit──▶ CHECKED_IN
              │                    │                                  └─conflict─▶ CONFLICT
-             └──reject──▶ REJECTED└──token expired/revoked──▶ (tetap APPROVED)
+             └──reject──▶ REJECTED└──revoked / token lama kedaluwarsa──▶ EXPIRED
+
+Masa sesi checkout = waktu redeem + `duration_hours` pengajuan (bukan dari
+persetujuan). Token baru tidak punya batas sebelum di-redeem; token lama yang
+sudah kedaluwarsa saat belum dipakai ditutup sebagai `EXPIRED` agar dokumen
+bisa diajukan kembali.
 
 checkout: ACTIVE ──submit──▶ SUBMITTED
              ├──conflict──▶ CONFLICT
@@ -194,7 +203,8 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | GET | `/api/config` | user | `work_smb_base` + `doc_smb_base` untuk path SMB di UI |
 | GET | `/api/settings` | ADMIN | setelan path + folder fisik yang sedang aktif |
 | GET | `/api/settings/browse?path=` | ADMIN | daftar sub-folder server untuk pemilih folder (default: root) |
-| POST | `/api/settings` | ADMIN | `{doc_smb_base?, work_smb_base?, doc_root?, work_root?}` — path share & folder server; mengisi `doc_root` ikut mendaftarkan file yang sudah ada (`sync`) |
+| POST | `/api/settings` | ADMIN | `{doc_smb_base?, work_smb_base?, doc_root?, work_root?, smtp_*}` — path share, folder server, dan konfigurasi email; mengisi `doc_root` ikut mendaftarkan file yang sudah ada (`sync`) |
+| POST | `/api/settings/email/test` | ADMIN | `{to?}` — kirim email uji dengan konfigurasi SMTP tersimpan |
 | GET | `/api/client/setup.cmd` | - | installer 1 file (`Pasang-EditGateway.cmd`), path WORK-AREA sudah di dalamnya |
 | GET | `/api/client/package` | - | zip helper `editgw://` (+ petunjuk pasang), versi manual |
 | GET | `/api/users` | - | daftar aktor demo (UI) |
@@ -219,7 +229,7 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | POST | `/api/doc-files/rename` | DC/ADMIN | `{path, new_name}` |
 | POST | `/api/requests` | user | `{doc_code, reason, duration_hours}` |
 | GET | `/api/requests?scope=mine\|pending\|all` | user / DC | daftar permintaan |
-| POST | `/api/requests/:id/approve` | DC/ADMIN | `{token_ttl_hours?}` → token plaintext |
+| POST | `/api/requests/:id/approve` | DC/ADMIN | `{note?}` → token plaintext; masa sesi dihitung saat redeem sesuai `duration_hours` pengajuan |
 | POST | `/api/requests/:id/reject` | DC/ADMIN | `{note}` wajib |
 | POST | `/api/tokens/redeem` | user | `{token}` → checkout + work_path |
 | GET | `/api/checkouts?scope=mine\|active\|all` | user / DC | sesi edit |
@@ -592,8 +602,8 @@ lengkapnya ada di **[docs/INSTALL-NAS.md](docs/INSTALL-NAS.md)**.
 - **Autentikasi**: `X-Actor` hanya untuk POC dan bisa dipalsukan. Produksi
   harus sesi DSM/LDAP/SSO, plus pemetaan user → role.
 - **HTTPS**: belum ada TLS/redirect.
-- **Notifikasi**: belum ada email/WhatsApp saat approve atau H-1 expiry
-  (sudah ada titik integrasinya di `_audit`/worker).
+- **Notifikasi**: email SMTP sudah ada untuk pengajuan baru dan token; belum
+  ada pengingat H-1 expiry atau kanal WhatsApp.
 - **Antivirus**: unggahan dokumen baru sudah dipindai ClamAV; file hasil edit
   yang ditulis balik lewat submit **belum** dipindai (rencana: pindai staging
   hasil edit sebelum `write_back`).

@@ -306,6 +306,10 @@ class Api:
     def save_settings(self, actor, body, params):
         return self.gateway.save_settings(actor, body)
 
+    @route("POST", r"^/api/settings/email/test$")
+    def test_email(self, actor, body, params):
+        return self.gateway.send_test_email(actor, (body or {}).get("to"))
+
     @route("GET", r"^/api/settings/browse$")
     def browse_folders(self, actor, body, params):
         path = (params.get("path") or [""])[0]

@@ -157,7 +157,7 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>#</th><th>Dokumen</th><th>Pemohon</th><th>Token</th><th>Berlaku sampai</th><th>Aksi</th></tr></thead>
+          <thead><tr><th>#</th><th>Dokumen</th><th>Pemohon</th><th>Token</th><th>Masa token</th><th>Aksi</th></tr></thead>
           <tbody id="unusedTokenRows"></tbody>
         </table>
       </div>
@@ -298,6 +298,44 @@
 
     <section class="card" data-view="setting">
       <div class="card-head">
+        <h2>Notifikasi email (SMTP)</h2>
+        <span class="hint">pengajuan ke Dokumen Control, token ke pegawai</span>
+      </div>
+      <p class="small muted mb-3 max-w-[80ch]">
+        Saat pegawai mengajukan edit, semua akun <b>Dokumen Control</b> yang punya email
+        menerima notifikasi. Saat permintaan disetujui, token dikirim ke email pemohon.
+        Kosongkan server SMTP untuk mematikan notifikasi.
+      </p>
+      <div class="grid gap-3 md:grid-cols-2">
+        <label class="field mb-0" for="smtpHost"><span>Server SMTP</span>
+          <input id="smtpHost" type="text" autocomplete="off" placeholder="smtp.gmail.com"></label>
+        <label class="field mb-0" for="smtpPort"><span>Port</span>
+          <input id="smtpPort" type="number" min="1" max="65535" placeholder="587"></label>
+        <label class="field mb-0" for="smtpSecurity"><span>Keamanan</span>
+          <select id="smtpSecurity">
+            <option value="starttls">STARTTLS (biasanya 587)</option>
+            <option value="ssl">SSL/TLS (biasanya 465)</option>
+            <option value="none">Tanpa enkripsi</option>
+          </select></label>
+        <label class="field mb-0" for="smtpUsername"><span>Akun / username SMTP</span>
+          <input id="smtpUsername" type="text" autocomplete="off" placeholder="notifikasi@perusahaan.co.id"></label>
+        <label class="field mb-0" for="smtpPassword"><span>Password SMTP</span>
+          <input id="smtpPassword" type="password" autocomplete="new-password" placeholder="password aplikasi"></label>
+        <label class="field mb-0" for="smtpFrom"><span>Alamat pengirim (From)</span>
+          <input id="smtpFrom" type="email" autocomplete="off" placeholder="notifikasi@perusahaan.co.id"></label>
+      </div>
+      <div class="row mt-3">
+        <button class="btn primary" type="button" id="saveEmail">Simpan email</button>
+        <input id="emailTestTo" class="max-w-[240px]" type="email" placeholder="kirim tes ke…" aria-label="Alamat email untuk tes">
+        <button class="btn sm" type="button" id="testEmail">Kirim email tes</button>
+      </div>
+      <p class="small muted mt-2 min-h-[16px]" id="emailStatus">
+        Password disimpan di server dan tidak dikirim balik ke browser.
+      </p>
+    </section>
+
+    <section class="card" data-view="setting">
+      <div class="card-head">
         <h2>Helper buka file (PC pegawai)</h2>
         <span class="hint">satu file, dobel klik, terpasang</span>
         <span class="spacer"></span>
@@ -366,13 +404,21 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
       <div class="card-head">
         <h2>Dokumen otoritatif</h2>
         <span class="hint">hash = isi file di DOC-CONTROL</span>
+        <span class="spacer"></span>
+        <div class="toolbar">
+          <input id="docSearch" type="search" placeholder="Cari kode, judul, divisi, jenis…" aria-label="Cari dokumen">
+          <select id="docTypeFilter" aria-label="Filter jenis dokumen">
+            <option value="ALL">Semua jenis</option>
+          </select>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Dokumen</th><th>Divisi</th><th>Status</th><th>Hash</th><th class="right">Aksi</th></tr></thead>
+          <thead><tr><th>Dokumen</th><th>Jenis</th><th>Divisi</th><th>Status</th><th>Hash</th><th class="right">Aksi</th></tr></thead>
           <tbody id="docRows"></tbody>
         </table>
       </div>
+      <div class="toolbar mt-3" id="docPager"></div>
     </section>
 
     <section class="card" data-view="permintaan">

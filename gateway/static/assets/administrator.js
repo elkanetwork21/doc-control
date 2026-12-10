@@ -16,6 +16,10 @@ const A = {
   settings: null,
   pathsDirty: false,
   rootsDirty: false,
+  emailDirty: false,
+  docQuery: "",
+  docType: "ALL",
+  docPage: 1,
   reqStatus: "ALL",
   coStatus: "ALL",
   auditAction: "ALL",
@@ -88,6 +92,7 @@ function render() {
   renderHelper();
   renderPaths();
   renderRoots();
+  renderEmail();
   renderUsers();
   renderDocs();
   renderTypes();
@@ -195,6 +200,85 @@ function renderRoots() {
     if (!input || input === document.activeElement) return;
     input.value = value || "";
   });
+}
+
+/* ------------------------------------------------------------ email SMTP */
+function renderEmail() {
+  if (A.emailDirty) return; // jangan timpa isian yang belum disimpan
+  const saved = (A.settings && A.settings.settings) || {};
+  const passwordSet = !!saved.smtp_password_set;
+  const fields = [
+    ["smtpHost", saved.smtp_host || ""],
+    ["smtpPort", saved.smtp_port || ""],
+    ["smtpUsername", saved.smtp_username || ""],
+    ["smtpFrom", saved.smtp_from || ""],
+  ];
+  fields.forEach(([id, value]) => {
+    const input = document.getElementById(id);
+    if (!input || input === document.activeElement) return;
+    input.value = value;
+  });
+  const security = document.getElementById("smtpSecurity");
+  if (security && security !== document.activeElement) {
+    security.value = saved.smtp_security || "starttls";
+  }
+  const password = document.getElementById("smtpPassword");
+  if (password && password !== document.activeElement) {
+    password.value = "";
+    password.placeholder = passwordSet
+      ? "•••••• sudah tersimpan (kosongkan bila tidak diubah)"
+      : "password aplikasi SMTP";
+  }
+}
+
+async function saveEmail() {
+  const status = document.getElementById("emailStatus");
+  const button = document.getElementById("saveEmail");
+  const body = {
+    smtp_host: document.getElementById("smtpHost").value.trim(),
+    smtp_port: document.getElementById("smtpPort").value.trim(),
+    smtp_security: document.getElementById("smtpSecurity").value,
+    smtp_username: document.getElementById("smtpUsername").value.trim(),
+    smtp_from: document.getElementById("smtpFrom").value.trim(),
+  };
+  const password = document.getElementById("smtpPassword").value;
+  if (password) body.smtp_password = password;
+  button.disabled = true;
+  status.textContent = "Menyimpan…";
+  try {
+    A.settings = await api("api/settings", { method: "POST", body: body });
+    A.emailDirty = false;
+    renderEmail();
+    status.textContent = "Konfigurasi email tersimpan." +
+      (body.smtp_host ? " Notifikasi aktif." : " Notifikasi dimatikan (server SMTP kosong).");
+    toast("Konfigurasi email disimpan.", "ok");
+  } catch (err) {
+    status.textContent = "Gagal menyimpan: " + (err.message || err);
+    toast("Gagal menyimpan email: " + err.message, "err");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function testEmail() {
+  const status = document.getElementById("emailStatus");
+  const button = document.getElementById("testEmail");
+  const to = document.getElementById("emailTestTo").value.trim();
+  button.disabled = true;
+  status.textContent = "Mengirim email tes…";
+  try {
+    const result = await api("api/settings/email/test", {
+      method: "POST",
+      body: { to: to },
+    });
+    status.textContent = "Email tes terkirim ke " + result.to + ".";
+    toast("Email tes terkirim ke " + result.to + ".", "ok");
+  } catch (err) {
+    status.textContent = "Gagal kirim tes: " + (err.message || err);
+    toast("Gagal kirim email tes: " + err.message, "err");
+  } finally {
+    button.disabled = false;
+  }
 }
 
 // Hasil sinkronisasi dokumen (file yang sudah ada di folder) untuk pesan status.
@@ -600,20 +684,70 @@ function openDepartmentDialog(deptId) {
   });
 }
 
+const DOC_PAGE_SIZE = 10;
+
+function docTypes() {
+  return Array.from(new Set(A.docs.map((doc) => (doc.doc_type || "").trim())
+    .filter(Boolean))).sort((a, b) => a.localeCompare(b));
+}
+
+function renderDocTypeFilter() {
+  const select = document.getElementById("docTypeFilter");
+  if (!select) return;
+  const types = docTypes();
+  const current = A.docType;
+  select.innerHTML = '<option value="ALL">Semua jenis</option>' +
+    types.map((type) => `<option value="${esc(type)}">${esc(type)}</option>`).join("");
+  select.value = types.includes(current) ? current : "ALL";
+  A.docType = select.value;
+}
+
+function filteredDocs() {
+  const query = A.docQuery.toLowerCase();
+  return A.docs.filter((doc) => {
+    if (A.docType !== "ALL" && (doc.doc_type || "") !== A.docType) return false;
+    if (!query) return true;
+    return [doc.doc_code, doc.title, doc.department, doc.doc_type]
+      .filter(Boolean)
+      .some((value) => String(value).toLowerCase().includes(query));
+  });
+}
+
+function renderDocPager(total, pages) {
+  const box = document.getElementById("docPager");
+  if (!box) return;
+  box.innerHTML = !total ? "" :
+    `<span class="small muted">${total} dokumen · halaman ${A.docPage} dari ${pages}</span>` +
+    '<span class="spacer"></span>' +
+    `<button class="btn sm" type="button" data-doc-page="${A.docPage - 1}"` +
+    `${A.docPage <= 1 ? " disabled" : ""}>‹ Sebelumnya</button>` +
+    `<button class="btn sm" type="button" data-doc-page="${A.docPage + 1}"` +
+    `${A.docPage >= pages ? " disabled" : ""}>Berikutnya ›</button>`;
+}
+
 function renderDocs() {
-  document.getElementById("docRows").innerHTML = A.docs.map((doc) => `
+  renderDocTypeFilter();
+  const rows = filteredDocs();
+  const pages = Math.max(1, Math.ceil(rows.length / DOC_PAGE_SIZE));
+  A.docPage = Math.min(Math.max(1, A.docPage), pages);
+  const start = (A.docPage - 1) * DOC_PAGE_SIZE;
+  const pageRows = rows.slice(start, start + DOC_PAGE_SIZE);
+
+  document.getElementById("docRows").innerHTML = pageRows.map((doc) => `
     <tr>
       <td>
         <div class="cell-title mono">${esc(doc.doc_code)}</div>
         <div class="cell-meta">${esc(doc.title)}</div>
       </td>
+      <td>${esc(doc.doc_type || "—")}</td>
       <td>${esc(doc.department || "—")}</td>
       <td>${badge(doc.status)}</td>
       <td class="mono cell-meta">${esc(shortHash(doc.hash))}</td>
       <td class="right"><button class="btn sm" type="button"
         data-preview-doc="${esc(doc.doc_code)}"
         data-preview-label="${esc(doc.title || doc.doc_code)}">Pratinjau</button></td>
-    </tr>`).join("") || '<tr><td colspan="5"><div class="empty">Belum ada dokumen.</div></td></tr>';
+    </tr>`).join("") || '<tr><td colspan="6"><div class="empty">Belum ada dokumen.</div></td></tr>';
+  renderDocPager(rows.length, pages);
 }
 
 function renderRequests() {
@@ -652,8 +786,10 @@ function renderUnusedTokens() {
       <td>${esc(t.requester)}</td>
       <td class="mono" style="word-break:break-all">${t.token ? esc(t.token) : '<span class="muted">—</span>'}</td>
       <td class="nowrap">
-        <span class="countdown" data-expires="${esc(t.token_expires_at || "")}">—</span>
-        <div class="cell-meta">${esc(fmtDate(t.token_expires_at))}</div>
+        ${t.token_expires_at
+          ? `<span class="countdown" data-expires="${esc(t.token_expires_at)}">—</span>` +
+            `<div class="cell-meta">${esc(fmtDate(t.token_expires_at))}</div>`
+          : '<span class="muted small">mulai saat redeem</span>'}
       </td>
       <td>
         ${t.token ? `<button class="btn sm" type="button" data-copy="${esc(t.token)}">Salin</button>` : "—"}
@@ -820,6 +956,48 @@ if (deptRowsEl) {
     }
   });
 }
+const saveEmailBtn = document.getElementById("saveEmail");
+if (saveEmailBtn) saveEmailBtn.addEventListener("click", saveEmail);
+const testEmailBtn = document.getElementById("testEmail");
+if (testEmailBtn) testEmailBtn.addEventListener("click", testEmail);
+["smtpHost", "smtpPort", "smtpSecurity", "smtpUsername", "smtpPassword", "smtpFrom"]
+  .forEach((id) => {
+    const input = document.getElementById(id);
+    if (input) {
+      const dirty = () => { A.emailDirty = true; };
+      input.addEventListener("input", dirty);
+      input.addEventListener("change", dirty);
+    }
+  });
+
+const docSearchEl = document.getElementById("docSearch");
+if (docSearchEl) {
+  docSearchEl.addEventListener("input", (event) => {
+    A.docQuery = event.target.value.trim();
+    A.docPage = 1;
+    renderDocs();
+  });
+}
+
+const docTypeFilterEl = document.getElementById("docTypeFilter");
+if (docTypeFilterEl) {
+  docTypeFilterEl.addEventListener("change", (event) => {
+    A.docType = event.target.value;
+    A.docPage = 1;
+    renderDocs();
+  });
+}
+
+const docPagerEl = document.getElementById("docPager");
+if (docPagerEl) {
+  docPagerEl.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-doc-page]");
+    if (!button || button.disabled) return;
+    A.docPage = Number(button.getAttribute("data-doc-page"));
+    renderDocs();
+  });
+}
+
 const docRowsEl = document.getElementById("docRows");
 if (docRowsEl) {
   docRowsEl.addEventListener("click", (event) => {

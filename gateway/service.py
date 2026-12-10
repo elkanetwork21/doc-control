@@ -18,6 +18,7 @@ from pathlib import Path
 from . import clock
 from .antivirus import (
     STATUS_INFECTED, STATUS_UNAVAILABLE, AntivirusScanner)
+from . import mailer
 from .errors import ApiError, StorageError
 from .storage import is_nas_metadata, strip_nas_stream
 
@@ -32,7 +33,11 @@ DOC_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$")
 SETTINGS_KEYS = ("doc_smb_base", "work_smb_base")
 # Folder fisik di server/mount NAS (bisa diubah IT, berlaku tanpa restart).
 ROOT_SETTINGS_KEYS = ("doc_root", "work_root")
-ALL_SETTINGS_KEYS = SETTINGS_KEYS + ROOT_SETTINGS_KEYS
+# Notifikasi email (SMTP) yang diatur dari halaman IT.
+EMAIL_SETTINGS_KEYS = (
+    "smtp_host", "smtp_port", "smtp_username", "smtp_password",
+    "smtp_from", "smtp_security")
+ALL_SETTINGS_KEYS = SETTINGS_KEYS + ROOT_SETTINGS_KEYS + EMAIL_SETTINGS_KEYS
 # Batas daftar folder pada pemilih folder halaman IT (sisanya ketik manual).
 BROWSE_MAX_ENTRIES = 300
 SMB_PATH_RE = re.compile(
@@ -342,12 +347,25 @@ class Gateway:
         return row
 
     @staticmethod
-    def _document_payload(row):
+    def _document_type_from_path(nas_path):
+        """Jenis dokumen = nama folder induk (mis. FR, PR, WI).
+
+        Struktur DOC-CONTROL adalah <departemen>/<jenis dokumen>/<file>, jadi
+        folder induk file adalah jenis dokumennya. File yang ditaruh langsung
+        di folder departemen tidak punya jenis.
+        """
+        parts = [part for part in (nas_path or "").replace("\\", "/").split("/")
+                 if part]
+        return parts[-2] if len(parts) >= 3 else ""
+
+    @classmethod
+    def _document_payload(cls, row):
         return {
             "id": row["id"],
             "doc_code": row["doc_code"],
             "title": row["title"],
             "department": row["department"],
+            "doc_type": cls._document_type_from_path(row["nas_path"]),
             "status": row["status"],
             "hash": row["current_hash"],
         }
@@ -416,6 +434,30 @@ class Gateway:
                     raise ApiError(400, "invalid_path",
                                    f"Folder {key} wajib diisi.")
                 clean[key] = value
+        for key in EMAIL_SETTINGS_KEYS:
+            if key not in values:
+                continue
+            raw = values.get(key)
+            text = "" if raw is None else str(raw).strip()
+            if key == "smtp_port" and text:
+                try:
+                    port = int(text)
+                except (TypeError, ValueError):
+                    raise ApiError(400, "invalid_port",
+                                   "Port SMTP harus angka 1-65535.")
+                if not 1 <= port <= 65535:
+                    raise ApiError(400, "invalid_port",
+                                   "Port SMTP harus antara 1 dan 65535.")
+                text = str(port)
+            elif key == "smtp_port":
+                text = ""
+            elif key == "smtp_security":
+                text = (text or "starttls").lower()
+                if text not in mailer.SECURITY_MODES:
+                    raise ApiError(
+                        400, "invalid_security",
+                        "Keamanan SMTP harus starttls, ssl, atau none.")
+            clean[key] = text
         if not clean:
             raise ApiError(400, "invalid_body",
                            "Kirim minimal satu dari: " + ", ".join(ALL_SETTINGS_KEYS) + ".")
@@ -437,8 +479,12 @@ class Gateway:
                     "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)"
                     " ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
                     " updated_at = excluded.updated_at", (key, value, now))
+            audit_values = dict(clean)
+            if "smtp_password" in audit_values:
+                # Jangan pernah menulis password SMTP ke audit log.
+                audit_values["smtp_password"] = "***" if audit_values["smtp_password"] else ""
             self._audit(conn, actor["username"], "settings.update", "settings",
-                        "paths", clean)
+                        "paths", audit_values)
         if any(key in clean for key in ROOT_SETTINGS_KEYS):
             self.storage.set_roots(doc_root=clean.get("doc_root"),
                                    work_root=clean.get("work_root"))
@@ -453,14 +499,123 @@ class Gateway:
         return payload
 
     def settings_payload(self):
-        """Nilai setelan + folder fisik yang benar-benar dipakai saat ini."""
+        """Nilai setelan + folder fisik yang benar-benar dipakai saat ini.
+
+        Password SMTP tidak pernah dikirim balik ke browser; UI hanya menerima
+        penanda apakah password sudah tersimpan.
+        """
+        settings = self.get_settings()
+        password_set = bool(settings.get("smtp_password"))
+        settings["smtp_password"] = ""
+        settings["smtp_password_set"] = password_set
         return {
-            "settings": self.get_settings(),
+            "settings": settings,
             "paths": {
                 "doc_root": str(self.storage.doc_root),
                 "work_root": str(self.storage.work_root),
             },
         }
+
+    # ----- NOTIFIKASI EMAIL ------------------------------------------
+    def _email_for(self, username):
+        row = self.db.conn().execute(
+            "SELECT email FROM users WHERE username = ?", (username,)).fetchone()
+        return (row["email"] or "").strip() if row is not None else ""
+
+    def _email_recipients(self, role):
+        rows = self.db.conn().execute(
+            "SELECT email FROM users WHERE role = ? AND active = 1"
+            " AND email IS NOT NULL AND email <> ''", (role,)).fetchall()
+        return [row["email"].strip() for row in rows if row["email"].strip()]
+
+    def _notify(self, recipients, subject, body):
+        """Kirim notifikasi best-effort; SMTP belum diatur = dilewati."""
+        if not recipients:
+            return
+        settings = self.get_settings()
+        if not mailer.is_configured(settings):
+            return
+        mailer.send_async(settings, recipients, subject, body)
+
+    def _notify_new_request(self, request):
+        recipients = self._email_recipients("DOC_CONTROL")
+        subject = (f"[EditGateway] Permintaan edit baru #{request['id']} "
+                   f"— {request['doc_code']}")
+        body = (
+            "Ada pengajuan edit dokumen yang menunggu persetujuan.\n\n"
+            f"Permintaan : #{request['id']}\n"
+            f"Dokumen    : {request['doc_code']} — {request['title']}\n"
+            f"Pemohon    : {request['requester']}\n"
+            f"Durasi     : {request['duration_hours']:g} jam (mulai dihitung "
+            "saat token di-redeem)\n"
+            f"Alasan     : {request['reason']}\n"
+            f"Diajukan   : {request['created_at']}\n\n"
+            "Buka halaman Dokumen Control untuk menyetujui atau menolak.\n")
+        self._notify(recipients, subject, body)
+
+    def _notify_approved(self, request, token_plain):
+        email = self._email_for(request["requester"])
+        if not email:
+            return
+        subject = f"[EditGateway] Token edit — {request['doc_code']}"
+        body = (
+            f"Permintaan edit Anda untuk {request['doc_code']} — "
+            f"{request['title']} telah disetujui.\n\n"
+            f"Token       : {token_plain}\n"
+            f"Durasi sesi : {request['duration_hours']:g} jam\n"
+            "Masa sesi baru dihitung sejak token di-redeem, bukan sejak "
+            "persetujuan. Token sekali pakai dan hanya berlaku untuk akun "
+            f"{request['requester']}.\n\n"
+            "Buka halaman pegawai, tempel token di panel Tukar token, lalu "
+            "kerjakan salinan file di work area.\n")
+        self._notify([email], subject, body)
+
+    def send_test_email(self, actor_name, to=None):
+        """Kirim email uji dari halaman IT untuk memeriksa konfigurasi SMTP."""
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        settings = self.get_settings()
+        if not mailer.is_configured(settings):
+            raise ApiError(400, "email_not_configured",
+                           "Server SMTP belum diisi. Lengkapi konfigurasi dulu.")
+        address = (to or "").strip() or settings.get("smtp_from") \
+            or settings.get("smtp_username") or (actor["email"] or "")
+        if not address:
+            raise ApiError(400, "invalid_email",
+                           "Alamat tujuan email uji belum diisi.")
+        try:
+            mailer.send_email(
+                settings, address, "[EditGateway] Tes konfigurasi email",
+                "Konfigurasi SMTP gateway berhasil. Email notifikasi akan "
+                "dikirim lewat server ini.\n")
+        except Exception as exc:
+            raise ApiError(502, "email_failed",
+                           f"Gagal mengirim email: {exc}")
+        return {"ok": True, "to": address}
+
+    def _expire_stale_tokens(self, conn, document_id, requester):
+        """Tutup token lama yang kedaluwarsa sebelum di-redeem.
+
+        Dulu masa token dihitung dari persetujuan, sehingga permintaan bisa
+        menggantung (APPROVED + token kedaluwarsa) dan pegawai tidak bisa
+        mengajukan edit lagi. Permintaan seperti itu ditandai EXPIRED supaya
+        pengajuan baru bisa masuk.
+        """
+        rows = conn.execute(
+            "SELECT t.id AS token_id, r.id AS request_id, d.doc_code"
+            " FROM tokens t JOIN requests r ON r.id = t.request_id"
+            " JOIN documents d ON d.id = r.document_id"
+            " WHERE r.document_id = ? AND r.requester = ?"
+            " AND r.status = 'APPROVED' AND t.used_at IS NULL"
+            " AND t.revoked_at IS NULL AND t.expires_at <> ''"
+            " AND t.expires_at < ?",
+            (document_id, requester, clock.iso(self.now()))).fetchall()
+        for row in rows:
+            conn.execute("UPDATE requests SET status = 'EXPIRED' WHERE id = ?",
+                         (row["request_id"],))
+            self._audit(conn, "system", "request.expired", "request",
+                        row["request_id"], {"doc_code": row["doc_code"],
+                                            "reason": "token tidak di-redeem"})
 
     # Batas file yang diperiksa sekali sinkron, supaya folder NAS yang sangat
     # besar tidak membuat request menggantung.
@@ -2110,6 +2265,10 @@ class Gateway:
         with self.db.write() as conn:
             doc = self._document(conn, doc_code=doc_code)
             self._need_department(actor, doc)
+            # Token lama yang sudah kedaluwarsa sebelum di-redeem tidak boleh
+            # membuat permintaan menggantung; tutup dulu supaya bisa diajukan
+            # ulang.
+            self._expire_stale_tokens(conn, doc["id"], actor["username"])
             duplicate = conn.execute(
                 "SELECT id FROM requests WHERE document_id = ? AND requester = ?"
                 " AND status IN ('PENDING', 'APPROVED')",
@@ -2125,20 +2284,20 @@ class Gateway:
             self._audit(conn, actor["username"], "request.created", "request", request_id,
                         {"doc_code": doc["doc_code"], "duration_hours": duration})
             row = self._request(conn, request_id)
-        return self._request_payload(row)
+        payload = self._request_payload(row)
+        self._notify_new_request(row)
+        return payload
 
     def approve_request(self, actor_name, request_id, token_ttl_hours=None,
                         note=None):
         actor = self._actor(actor_name)
         self._need(actor, "DOC_CONTROL", "ADMIN")
-        ttl = self.token_ttl_hours if token_ttl_hours in (None, "") else float(token_ttl_hours)
-        if not 0 < ttl <= MAX_DURATION_HOURS:
-            raise ApiError(400, "invalid_input",
-                           f"token_ttl_hours harus antara 0 dan {MAX_DURATION_HOURS:g}.")
-
+        # Durasi tidak lagi dipilih Dokumen Control: token berlaku sampai
+        # di-redeem, lalu masa sesi dihitung dari durasi yang diajukan pegawai.
+        # Parameter token_ttl_hours dipertahankan hanya untuk kompatibilitas API.
         now = self.now()
         plain = new_token_plain()
-        expires_at = clock.iso(clock.plus_hours(now, ttl))
+        expires_at = ""  # belum ada batas sebelum redeem
         with self.db.write() as conn:
             request = self._request(conn, request_id)
             if request["status"] != "PENDING":
@@ -2160,6 +2319,7 @@ class Gateway:
         payload = self._request_payload(row)
         payload["token"] = plain
         payload["token_expires_at"] = expires_at
+        self._notify_approved(row, plain)
         return payload
 
     def reject_request(self, actor_name, request_id, note=None):
@@ -2203,9 +2363,9 @@ class Gateway:
                 raise ApiError(410, "token_revoked", "Token sudah dicabut.")
             if token["uses"] >= token["max_uses"] or token["used_at"]:
                 raise ApiError(410, "token_used", "Token sudah pernah dipakai.")
-            if token["expires_at"] < now_iso:
-                raise ApiError(410, "token_expired", "Token sudah kedaluwarsa.")
-
+            # Masa berlaku dihitung sejak redeem, bukan sejak persetujuan.
+            # Token lama yang sempat kedaluwarsa sebelum di-redeem tetap bisa
+            # dipakai selama belum pernah dipakai/dicabut.
             request = self._request(conn, token["request_id"])
             if request["requester"] != actor["username"]:
                 raise ApiError(403, "forbidden", "Token ini bukan untuk Anda.")
@@ -2218,6 +2378,8 @@ class Gateway:
 
             doc = self._document(conn, doc_id=request["document_id"])
             self._need_department(actor, doc)
+            session_expires = clock.iso(
+                clock.plus_hours(now, request["duration_hours"]))
             ticket = "TK-" + secrets.token_hex(4).upper()
             try:
                 work_path, base_hash = self.storage.copy_out(
@@ -2230,8 +2392,7 @@ class Gateway:
                     " work_path, base_hash, checked_out_at, expires_at, status)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE')",
                     (request["id"], doc["id"], actor["username"], work_path,
-                     base_hash, now_iso,
-                     clock.iso(clock.plus_hours(now, request["duration_hours"]))))
+                     base_hash, now_iso, session_expires))
             except sqlite3.IntegrityError:
                 if work_path:
                     self.storage.drop_workdir(work_path)
@@ -2245,8 +2406,10 @@ class Gateway:
             checkout_id = cursor.lastrowid
             conn.execute("UPDATE documents SET status = 'CHECKED_OUT' WHERE id = ?",
                          (doc["id"],))
-            conn.execute("UPDATE tokens SET uses = uses + 1, used_at = ? WHERE id = ?",
-                         (now_iso, token["id"]))
+            # Setelah redeem, batas token = batas sesi edit (mulai dari sini).
+            conn.execute(
+                "UPDATE tokens SET uses = uses + 1, used_at = ?, expires_at = ?"
+                " WHERE id = ?", (now_iso, session_expires, token["id"]))
             conn.execute("UPDATE requests SET status = 'REDEEMED' WHERE id = ?",
                          (request["id"],))
             self._audit(conn, actor["username"], "checkout.redeemed", "checkout",
@@ -2400,4 +2563,22 @@ class Gateway:
                 expired.append({"checkout_id": checkout["id"],
                                 "doc_code": checkout["doc_code"],
                                 "username": checkout["username"]})
+            # Data lama: token yang kedaluwarsa sebelum pernah di-redeem dulu
+            # membuat permintaan menggantung. Tutup supaya dokumen bisa
+            # diajukan kembali.
+            stale = conn.execute(
+                "SELECT t.request_id, d.doc_code FROM tokens t"
+                " JOIN requests r ON r.id = t.request_id"
+                " JOIN documents d ON d.id = r.document_id"
+                " WHERE r.status = 'APPROVED' AND t.used_at IS NULL"
+                " AND t.revoked_at IS NULL AND t.expires_at <> ''"
+                " AND t.expires_at < ?", (now_iso,)).fetchall()
+            for row in stale:
+                conn.execute(
+                    "UPDATE requests SET status = 'EXPIRED' WHERE id = ?",
+                    (row["request_id"],))
+                self._audit(conn, "system", "request.expired", "request",
+                            row["request_id"],
+                            {"doc_code": row["doc_code"],
+                             "reason": "token tidak di-redeem"})
         return expired

@@ -14,9 +14,11 @@ const U = {
   tree: null,
   expanded: new Set(),
   collapsed: new Set(),
+  page: 1,
 };
 
 const ACTIVE_REQUEST_STATUS = ["PENDING", "APPROVED"];
+const DOC_PAGE_SIZE = 10;
 
 async function load(quiet) {
   try {
@@ -112,18 +114,25 @@ function renderDocs() {
   const rows = U.docs.filter((doc) => {
     if (U.filter !== "ALL" && doc.status !== U.filter) return false;
     if (!query) return true;
-    return [doc.doc_code, doc.title, doc.department]
+    return [doc.doc_code, doc.title, doc.department, doc.doc_type]
       .filter(Boolean)
       .some((value) => String(value).toLowerCase().includes(query));
   });
 
+  const pages = Math.max(1, Math.ceil(rows.length / DOC_PAGE_SIZE));
+  U.page = Math.min(Math.max(1, U.page), pages);
+  const start = (U.page - 1) * DOC_PAGE_SIZE;
+  const pageRows = rows.slice(start, start + DOC_PAGE_SIZE);
+
+  renderDocPager(rows.length, pages);
+
   const tbody = document.getElementById("docRows");
-  if (!rows.length) {
+  if (!pageRows.length) {
     tbody.innerHTML = '<tr><td colspan="4"><div class="empty">Tidak ada dokumen yang cocok.</div></td></tr>';
     return;
   }
 
-  tbody.innerHTML = rows.map((doc) => {
+  tbody.innerHTML = pageRows.map((doc) => {
     const action = `<div class="toolbar justify-end">` +
       `<button class="btn sm" type="button" data-preview-doc="${esc(doc.doc_code)}">Pratinjau</button>` +
       (doc.status === "AVAILABLE"
@@ -140,6 +149,22 @@ function renderDocs() {
   }).join("");
 }
 
+function renderDocPager(total, pages) {
+  const box = document.getElementById("docPager");
+  if (!box) return;
+  if (!total) {
+    box.innerHTML = "";
+    return;
+  }
+  box.innerHTML =
+    `<span class="small muted">${total} dokumen · halaman ${U.page} dari ${pages}</span>` +
+    '<span class="spacer"></span>' +
+    `<button class="btn sm" type="button" data-doc-page="${U.page - 1}"` +
+    `${U.page <= 1 ? " disabled" : ""}>‹ Sebelumnya</button>` +
+    `<button class="btn sm" type="button" data-doc-page="${U.page + 1}"` +
+    `${U.page >= pages ? " disabled" : ""}>Berikutnya ›</button>`;
+}
+
 /* ------------------------------------------- tampilan folder (seperti NAS)
    Daftar dokumen di atas hanya berisi file terdaftar. Tampilan folder memakai
    /api/document-tree supaya susunan folder di NAS ikut terlihat; pegawai
@@ -152,6 +177,8 @@ function renderDocView() {
   });
   const table = document.getElementById("docTableWrap");
   if (table) table.classList.toggle("hidden", view !== "list");
+  const pager = document.getElementById("docPager");
+  if (pager) pager.classList.toggle("hidden", view !== "list");
   const tree = document.getElementById("docTree");
   if (tree) tree.classList.toggle("hidden", view !== "folder");
   if (view === "folder") loadTree();
@@ -690,6 +717,7 @@ document.getElementById("docFilters").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-filter]");
   if (!button) return;
   U.filter = button.getAttribute("data-filter");
+  U.page = 1;
   document.querySelectorAll("#docFilters button").forEach((btn) => {
     btn.classList.toggle("is-on", btn === button);
   });
@@ -698,6 +726,14 @@ document.getElementById("docFilters").addEventListener("click", (event) => {
 
 document.getElementById("docSearch").addEventListener("input", (event) => {
   U.query = event.target.value.trim();
+  U.page = 1;
+  renderDocs();
+});
+
+document.getElementById("docPager").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-doc-page]");
+  if (!button || button.disabled) return;
+  U.page = Number(button.getAttribute("data-doc-page"));
   renderDocs();
 });
 

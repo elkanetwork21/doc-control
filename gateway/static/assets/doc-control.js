@@ -121,20 +121,9 @@ function approveRequest(id) {
   openDialog({
     title: "Setujui permintaan #" + id,
     desc: `<strong class="mono">${esc(req.doc_code)}</strong> untuk <strong>${esc(req.requester)}</strong><br>` +
-      `<span class="muted">${esc(req.title || "")} · sesi ${esc(req.duration_hours)} jam</span>`,
+      `<span class="muted">${esc(req.title || "")} · durasi sesi ${esc(req.duration_hours)} jam ` +
+      "(dihitung sejak token di-redeem)</span>",
     fields: [
-      {
-        name: "token_ttl_hours",
-        label: "Token berlaku (harus di-redeem sebelum)",
-        type: "select",
-        value: "24",
-        options: [
-          { value: 1, label: "1 jam" },
-          { value: 4, label: "4 jam" },
-          { value: 24, label: "24 jam" },
-          { value: 72, label: "3 hari" },
-        ],
-      },
       {
         name: "note",
         label: "Catatan untuk pemohon (opsional)",
@@ -147,16 +136,14 @@ function approveRequest(id) {
     onSubmit: async (values) => {
       const result = await api(`api/requests/${id}/approve`, {
         method: "POST",
-        body: {
-          token_ttl_hours: Number(values.token_ttl_hours),
-          note: values.note,
-        },
+        body: { note: values.note },
       });
       D.token = {
         value: result.token,
         expires_at: result.token_expires_at,
         doc_code: result.doc_code,
         requester: result.requester,
+        duration_hours: result.duration_hours,
       };
       toast("Permintaan #" + id + " disetujui. Token siap diberikan ke " + result.requester + ".");
       await load(true);
@@ -252,8 +239,10 @@ function renderUnusedTokens() {
       <td>${esc(t.requester)}</td>
       <td class="mono" style="word-break:break-all">${t.token ? esc(t.token) : '<span class="muted">—</span>'}</td>
       <td class="nowrap">
-        <span class="countdown" data-expires="${esc(t.token_expires_at || "")}">—</span>
-        <div class="cell-meta">${esc(fmtDate(t.token_expires_at))}</div>
+        ${t.token_expires_at
+          ? `<span class="countdown" data-expires="${esc(t.token_expires_at)}">—</span>` +
+            `<div class="cell-meta">${esc(fmtDate(t.token_expires_at))}</div>`
+          : '<span class="muted small">mulai saat redeem</span>'}
       </td>
       <td>
         ${t.token ? `<button class="btn sm" type="button" data-copy="${esc(t.token)}">Salin</button>` : "—"}
@@ -480,7 +469,8 @@ function renderTokenPanel() {
   document.getElementById("tokenValue").textContent = D.token.value;
   document.getElementById("tokenMeta").innerHTML =
     `<strong class="mono">${esc(D.token.doc_code)}</strong> untuk ` +
-    `<strong>${esc(D.token.requester)}</strong>`;
+    `<strong>${esc(D.token.requester)}</strong>` +
+    (D.token.duration_hours ? ` · sesi ${esc(D.token.duration_hours)} jam` : "");
   const expiry = document.getElementById("tokenExpiry");
   expiry.setAttribute("data-expires", D.token.expires_at || "");
   document.getElementById("copyTokenBtn").setAttribute("data-copy", D.token.value);
