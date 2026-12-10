@@ -365,7 +365,7 @@ class GatewayCase(unittest.TestCase):
 
         status, _, admin = self.page("/administrator")
         self.assertIn("data-db-backup", admin)
-        self.assertIn("assets/theme.js?v=24", admin)
+        self.assertIn("assets/theme.js?v=26", admin)
 
         status, content_type, body = self.page("/assets/app.css")
         self.assertEqual(status, 200)
