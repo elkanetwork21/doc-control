@@ -470,6 +470,14 @@ function formatToken(raw) {
 
 const tokenField = document.getElementById("tokenInput");
 if (tokenField) {
+  // maxlength hanya memotong paste mentah; format ulang sesudahnya supaya
+  // strip yang disisipkan formatter tidak mengurangi isi yang tertempel.
+  tokenField.addEventListener("paste", (event) => {
+    const text = (event.clipboardData || window.clipboardData).getData("text");
+    if (!text) return;
+    event.preventDefault();
+    tokenField.value = formatToken(text);
+  });
   tokenField.addEventListener("input", () => {
     const formatted = formatToken(tokenField.value);
     if (formatted !== tokenField.value) tokenField.value = formatted;
