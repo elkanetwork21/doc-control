@@ -122,6 +122,20 @@ function badge(status) {
   return `<span class="badge s-${esc(status)}" title="${esc(status)}"><i></i>${esc(statusLabel(status))}</span>`;
 }
 
+// Badge kesegaran dokumen: server yang menentukan (< 24 jam dari created_at /
+// updated_at). "Baru" untuk dokumen baru diupload/disinkron, "Diedit" untuk
+// dokumen lama yang baru selesai revisi. Hilang sendiri setelah 1 hari.
+function recencyBadge(item) {
+  if (!item) return "";
+  if (item.is_new) {
+    return '<span class="badge recency s-baru" title="Diunggah dalam 24 jam terakhir">Baru</span>';
+  }
+  if (item.is_recently_edited) {
+    return '<span class="badge recency s-diedit" title="Terakhir diubah dalam 24 jam terakhir">Diedit</span>';
+  }
+  return "";
+}
+
 function roleTag(role) {
   return `<span class="role-tag role-${esc(role)}">${esc(ROLE_LABEL[role] || role)}</span>`;
 }

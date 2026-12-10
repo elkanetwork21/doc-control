@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS documents (
     current_hash TEXT NOT NULL,
     status       TEXT NOT NULL DEFAULT 'AVAILABLE'
                  CHECK (status IN ('AVAILABLE', 'CHECKED_OUT')),
-    created_at   TEXT NOT NULL
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS requests (
@@ -212,6 +213,17 @@ class Database:
                     "UPDATE tokens SET token_plain = NULL WHERE token_plain IS NOT NULL")
             except sqlite3.OperationalError:
                 pass
+            # Migrasi DB lama: updated_at dokumen (badge Baru/Diedit < 24 jam).
+            # Baris lama diisi dari created_at supaya tidak tiba-tiba "baru".
+            try:
+                conn.execute(
+                    "ALTER TABLE documents ADD COLUMN updated_at"
+                    " TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
+            conn.execute(
+                "UPDATE documents SET updated_at = created_at"
+                " WHERE updated_at IS NULL OR updated_at = ''")
             # Migrasi DB lama: user punya departemen untuk membatasi dokumen.
             try:
                 conn.execute(

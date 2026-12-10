@@ -140,7 +140,7 @@ function renderDocs() {
         : '<span class="muted small">menunggu selesai</span>') +
       "</div>";
     return "<tr>" +
-      `<td><div class="cell-title mono">${esc(doc.doc_code)}</div>` +
+      `<td><div class="cell-title mono">${esc(doc.doc_code)} ${recencyBadge(doc)}</div>` +
       `<div class="cell-meta">${esc(doc.title)}</div></td>` +
       `<td class="hidden sm:table-cell">${esc(doc.department || "—")}</td>` +
       `<td>${badge(doc.status)}</td>` +
@@ -250,7 +250,7 @@ function renderTreeNode(node, path) {
       (node.doc_code ? esc(node.doc_code) + " · " : "") +
       `${esc(fmtSize(node.size))}</span>`;
     return `<div class="ft-file"><div class="ft-row"><span class="ft-icon">${fileIcon}</span>` +
-      `<span>${esc(node.name)}</span>${meta}${actions}</div></div>`;
+      `<span>${esc(node.name)}</span>${recencyBadge(node)}${meta}${actions}</div></div>`;
   }
   const expanded = isNodeOpen(node, path);
   const childrenHtml = (node.children || []).map((child) =>
@@ -712,11 +712,35 @@ function renderHistory() {
   const box = document.getElementById("requestHistory");
   if (!U.requests.length) {
     box.innerHTML = `<div class="empty"><strong>Belum ada permintaan</strong>` +
-      "Mulai dari tombol <em>Minta edit</em> pada daftar dokumen.</div>";
+      "Mulai dari tombol <em>Minta edit</em> pada daftar dokumen, atau unggah dokumen baru lewat menu <em>Unggah baru</em>.</div>";
     return;
   }
 
-  box.innerHTML = '<div class="timeline">' + U.requests.map((req) => `
+  box.innerHTML = '<div class="timeline">' + U.requests.map((req) => {
+    if (req.kind === "upload") {
+      const label = req.doc_code && req.doc_code !== "—"
+        ? `<strong class="mono">${esc(req.doc_code)}</strong>`
+        : "<strong>Dokumen baru</strong>";
+      return `
+    <div class="tl-item">
+      <div class="tl-rail"><span class="tl-dot ${dotForStatus(req.status)}"></span></div>
+      <div class="tl-body">
+        <div class="row-between">
+          <div>${label} ${recencyBadge(req)}
+            <span class="cell-meta">${esc(req.title)}</span></div>
+          ${badge(req.status)}
+        </div>
+        <div class="cell-meta">
+          Unggahan #${req.id} · ${esc(fmtDate(req.created_at))} · ${esc(req.filename || "")}
+        </div>
+        ${req.reason ? `<div class="small prewrap" style="margin-top:3px">“${esc(req.reason)}”</div>` : ""}
+        ${req.reviewer_note ? `<div class="small muted" style="margin-top:2px">Catatan reviewer: ${esc(req.reviewer_note)}</div>` : ""}
+        ${req.status === "APPROVED" ? '<div class="callout ok" style="margin-top:6px">Unggahan disetujui dan sudah menjadi dokumen resmi.</div>' : ""}
+        ${req.status === "PENDING" ? '<div class="callout" style="margin-top:6px">Menunggu tinjauan Dokumen Control.</div>' : ""}
+      </div>
+    </div>`;
+    }
+    return `
     <div class="tl-item">
       <div class="tl-rail"><span class="tl-dot ${dotForStatus(req.status)}"></span></div>
       <div class="tl-body">
@@ -733,7 +757,8 @@ function renderHistory() {
         ${req.status === "APPROVED" ? '<div class="callout" style="margin-top:6px">Token sudah terbit. Minta token ke Dokumen Control, lalu redeem di panel kanan.</div>' : ""}
         ${req.status === "CHECKED_IN" ? '<div class="callout ok" style="margin-top:6px">Revisi sudah masuk ke dokumen otoritatif.</div>' : ""}
       </div>
-    </div>`).join("") + "</div>";
+    </div>`;
+  }).join("") + "</div>";
 }
 
 /* ------------------------------------------------------------------ wiring */

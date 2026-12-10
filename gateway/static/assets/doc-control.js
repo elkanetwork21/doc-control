@@ -272,7 +272,7 @@ function renderTreeNode(node, path) {
       `<button class="btn link" type="button" data-file-move="${esc(node.path)}">Pindah</button>` +
       `</span>`;
     const fileIcon = `<span class="ft-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path></svg></span>`;
-    return `<div class="ft-file"><div class="ft-row">${fileIcon}<span>${esc(node.name)}</span>${meta}${actions}</div></div>`;
+    return `<div class="ft-file"><div class="ft-row">${fileIcon}<span>${esc(node.name)}</span>${recencyBadge(node)}${meta}${actions}</div></div>`;
   }
   // folder
   const isRoot = path === "";
@@ -535,9 +535,11 @@ function revokeCheckout(id) {
 function renderHistory() {
   const query = D.historyQuery.toLowerCase();
   const rows = D.all.filter((req) => {
-    if (D.historyStatus !== "ALL" && req.status !== D.historyStatus) return false;
+    if (D.historyStatus === "UPLOAD") {
+      if (req.kind !== "upload") return false;
+    } else if (D.historyStatus !== "ALL" && req.status !== D.historyStatus) return false;
     if (!query) return true;
-    return [req.doc_code, req.title, req.requester, req.requester_name,
+    return [req.doc_code, req.title, req.filename, req.requester, req.requester_name,
       req.requester_department, req.reason]
       .filter(Boolean)
       .some((value) => String(value).toLowerCase().includes(query));
@@ -548,7 +550,26 @@ function renderHistory() {
     tbody.innerHTML = '<tr><td colspan="7"><div class="empty">Belum ada permintaan yang cocok.</div></td></tr>';
     return;
   }
-  tbody.innerHTML = rows.map((req) => `
+  tbody.innerHTML = rows.map((req) => {
+    if (req.kind === "upload") {
+      const result = req.status === "APPROVED"
+        ? `${esc(req.doc_code)} <span class="muted small">(${esc(req.requester_department || "—")})</span>`
+        : (req.status === "REJECTED" ? esc(req.reviewer_note || "ditolak") : "menunggu tinjauan");
+      return `
+    <tr>
+      <td class="mono">U#${req.id}</td>
+      <td>
+        <div class="cell-title">${esc(req.title)} ${recencyBadge(req)}</div>
+        <div class="cell-meta">${esc(req.filename || "")} · dokumen baru</div>
+      </td>
+      <td>${personCell(req)}</td>
+      <td class="nowrap">—</td>
+      <td>${badge(req.status)}</td>
+      <td class="cell-meta nowrap">${esc(fmtDate(req.created_at))}</td>
+      <td class="cell-meta prewrap">${result}</td>
+    </tr>`;
+    }
+    return `
     <tr>
       <td class="mono">#${req.id}</td>
       <td>
@@ -560,7 +581,8 @@ function renderHistory() {
       <td>${badge(req.status)}</td>
       <td class="cell-meta nowrap">${esc(fmtDate(req.created_at))}</td>
       <td class="cell-meta prewrap">${req.reviewer_note ? esc(req.reviewer_note) : "—"}</td>
-    </tr>`).join("");
+    </tr>`;
+  }).join("");
 }
 
 /* ------------------------------------------------------------------ audit */

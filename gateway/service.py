@@ -486,16 +486,48 @@ class Gateway:
                  if part]
         return parts[-2] if len(parts) >= 3 else ""
 
-    @classmethod
-    def _document_payload(cls, row):
+    RECENT_HOURS = 24.0
+
+    def _recency(self, row):
+        """(is_new, is_recently_edited) dari created_at/updated_at.
+
+        Baru = dokumen dibuat < 24 jam (upload disetujui / hasil sync).
+        Diedit = konten terakhir diubah lewat submit < 24 jam dan dokumen
+        tidak baru. Badge hilang sendiri setelah 1 hari.
+        """
+        try:
+            created = clock.parse(row["created_at"]) if row["created_at"] else None
+        except Exception:
+            created = None
+        try:
+            updated = clock.parse(row["updated_at"]) if row["updated_at"] else None
+        except Exception:
+            updated = None
+        now = self.now()
+        age_h = lambda dt: (now - dt).total_seconds() / 3600 if dt else None
+        created_age, updated_age = age_h(created), age_h(updated)
+        is_new = created_age is not None and 0 <= created_age < self.RECENT_HOURS
+        edited_age = updated_age
+        if updated and created and updated <= created:
+            edited_age = None
+        is_edited = (not is_new and edited_age is not None
+                     and 0 <= edited_age < self.RECENT_HOURS)
+        return is_new, is_edited
+
+    def _document_payload(self, row):
+        is_new, is_edited = self._recency(row)
         return {
             "id": row["id"],
             "doc_code": row["doc_code"],
             "title": row["title"],
             "department": row["department"],
-            "doc_type": cls._document_type_from_path(row["nas_path"]),
+            "doc_type": self._document_type_from_path(row["nas_path"]),
             "status": row["status"],
             "hash": row["current_hash"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"] or "",
+            "is_new": is_new,
+            "is_recently_edited": is_edited,
         }
 
     @staticmethod
@@ -990,10 +1022,10 @@ class Gateway:
                     item["doc_code"] = self._generate_doc_code(item["department"])
                     conn.execute(
                         "INSERT INTO documents (doc_code, title, department,"
-                        " nas_path, current_hash, status, created_at)"
-                        " VALUES (?, ?, ?, ?, ?, 'AVAILABLE', ?)",
+                        " nas_path, current_hash, status, created_at, updated_at)"
+                        " VALUES (?, ?, ?, ?, ?, 'AVAILABLE', ?, ?)",
                         (item["doc_code"], item["title"], item["department"],
-                         item["nas_path"], item["hash"], now))
+                         item["nas_path"], item["hash"], now, now))
                 for department, doc_id in updated:
                     conn.execute(
                         "UPDATE documents SET department = ? WHERE id = ?",
@@ -1561,8 +1593,10 @@ class Gateway:
         with self.db.write() as conn:
             conn.execute(
                 "INSERT INTO documents (doc_code, title, department, nas_path,"
-                " current_hash, status, created_at) VALUES (?, ?, ?, ?, ?, 'AVAILABLE', ?)",
-                (doc_code, row["title"], department, nas_path, file_hash, now))
+                " current_hash, status, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, 'AVAILABLE', ?, ?)",
+                (doc_code, row["title"], department, nas_path, file_hash,
+                 now, now))
             doc_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
             conn.execute(
                 "UPDATE new_document_requests SET status='APPROVED', reviewed_by=?,"
@@ -1912,8 +1946,13 @@ class Gateway:
                             "size": size}
                     d = registered.get(r)
                     if d is not None:
+                        payload = self._document_payload(d)
                         info["doc_code"] = d["doc_code"]
                         info["status"] = d["status"]
+                        info["is_new"] = payload["is_new"]
+                        info["is_recently_edited"] = payload["is_recently_edited"]
+                        info["created_at"] = payload["created_at"]
+                        info["updated_at"] = payload["updated_at"]
                     children.append(info)
             return children
 
@@ -2617,7 +2656,60 @@ class Gateway:
             raise ApiError(400, "invalid_input", "scope harus mine, pending, atau all.")
         sql += " ORDER BY r.id DESC"
         rows = self.db.conn().execute(sql, args).fetchall()
-        return [self._request_payload(row) for row in rows]
+        result = [dict(self._request_payload(row),
+                       kind="edit") for row in rows]
+        # Unggahan dokumen baru ikut masuk riwayat yang sama, supaya pengunggah
+        # (dan DC) bisa melihatnya tanpa membuka halaman antrean upload.
+        if scope in ("mine", "all"):
+            if scope == "mine":
+                urows = self.db.conn().execute(
+                    "SELECT n.*, u.display_name AS requester_name,"
+                    " u.department AS requester_department"
+                    " FROM new_document_requests n"
+                    " LEFT JOIN users u ON u.username = n.requester"
+                    " WHERE n.requester = ? ORDER BY n.id DESC",
+                    (actor["username"],)).fetchall()
+            else:
+                urows = self.db.conn().execute(
+                    "SELECT n.*, u.display_name AS requester_name,"
+                    " u.department AS requester_department"
+                    " FROM new_document_requests n"
+                    " LEFT JOIN users u ON u.username = n.requester"
+                    " ORDER BY n.id DESC").fetchall()
+            for urow in urows:
+                try:
+                    uploaded_age_h = ((self.now() - clock.parse(urow["created_at"]))
+                                      .total_seconds() / 3600)
+                except Exception:
+                    uploaded_age_h = None
+                result.append({
+                    "is_new": (uploaded_age_h is not None
+                               and 0 <= uploaded_age_h < self.RECENT_HOURS),
+                    "is_recently_edited": False,
+                    "kind": "upload",
+                    "id": urow["id"],
+                    "document_id": None,
+                    "doc_code": urow["doc_code"] or "—",
+                    "title": urow["title"],
+                    "filename": urow["original_filename"],
+                    "requester": urow["requester"],
+                    "requester_name": urow["requester_name"] or urow["requester"],
+                    "requester_department": urow["requester_department"] or "",
+                    "reason": urow["reason"],
+                    "duration_hours": None,
+                    "status": urow["status"],
+                    "reviewer_note": urow["reviewer_note"] or "",
+                    "created_at": urow["created_at"],
+                    "token_id": None,
+                    "token_expires_at": None,
+                    "expires_at": None,
+                    "token_uses": 0,
+                    "token_used_at": None,
+                    "token_used": False,
+                    "token_revoked_at": None,
+                })
+            result.sort(key=lambda r: (r["created_at"] or ""), reverse=True)
+        return result
 
     def list_checkouts(self, actor_name, scope="mine"):
         actor = self._actor(actor_name)
@@ -2976,8 +3068,9 @@ class Gateway:
                         checkout["work_path"], checkout["nas_path"])
                     self.storage.drop_workdir(checkout["work_path"])
                     conn.execute(
-                        "UPDATE documents SET current_hash = ?, status = 'AVAILABLE'"
-                        " WHERE id = ?", (new_hash, checkout["document_id"]))
+                        "UPDATE documents SET current_hash = ?, status = 'AVAILABLE',"
+                        " updated_at = ? WHERE id = ?",
+                        (new_hash, now_iso, checkout["document_id"]))
                     conn.execute(
                         "UPDATE checkouts SET status = 'SUBMITTED', closed_at = ?"
                         " WHERE id = ?", (now_iso, checkout_id))

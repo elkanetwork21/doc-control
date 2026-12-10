@@ -1065,6 +1065,80 @@ class GatewayCase(unittest.TestCase):
                          approved["nas_path"].rsplit("/", 1)[0])
         self.assertTrue((self.storage.doc_root / again["nas_path"]).is_file())
 
+    def test_36_badge_dan_riwayat_upload(self):
+        """Upload baru masuk riwayat + badge Baru/Diedit hilang setelah 1 hari."""
+        self.use_fake_scanner(0)
+        created = self.upload_document()
+
+        # Riwayat pegawai: upload PENDING langsung terlihat (kind=upload).
+        mine = self.call("GET", "/api/requests?scope=mine", "budi")["requests"]
+        up = next(r for r in mine if r.get("kind") == "upload"
+                  and r["id"] == created["id"])
+        self.assertEqual(up["status"], "PENDING")
+        self.assertEqual(up["filename"], "sop-baru.txt")
+        self.assertTrue(up["is_new"])
+
+        # Riwayat DC (scope=all) juga memuat upload yang sama.
+        all_rows = self.call("GET", "/api/requests?scope=all", "dewi")["requests"]
+        self.assertTrue(any(r.get("kind") == "upload" and r["id"] == created["id"]
+                            for r in all_rows))
+        # scope=pending (antrean edit) tidak ikut berubah.
+        pend = self.call("GET", "/api/requests?scope=pending", "dewi")["requests"]
+        self.assertTrue(all(r.get("kind") != "upload" for r in pend))
+
+        approved = self.call(
+            "POST", f"/api/new-documents/{created['id']}/approve", "dewi",
+            {"department": "FIN"})
+        doc_code = approved["doc_code"]
+        doc = self.doc(doc_code, "budi")
+        self.assertTrue(doc["is_new"], doc)
+        self.assertFalse(doc["is_recently_edited"], doc)
+        self.assertEqual(doc["created_at"], doc["updated_at"])
+
+        # Dokumen lama (seed) yang dibuat > 24 jam tidak berbadge.
+        old = self.doc("DC-FIN-002", "budi")
+        conn = sqlite3.connect(self.db_path)
+        try:
+            past = clock.iso(clock.utcnow() - timedelta(days=3))
+            conn.execute("UPDATE documents SET created_at = ?, updated_at = ?"
+                         " WHERE doc_code = 'DC-FIN-002'", (past, past))
+            conn.commit()
+        finally:
+            conn.close()
+        old = self.doc("DC-FIN-002", "budi")
+        self.assertFalse(old["is_new"])
+        self.assertFalse(old["is_recently_edited"])
+
+        # Edit + submit: badge Diedit muncul, bukan Baru.
+        checkout = self.checkout("budi", "DC-FIN-002")
+        (self.work(checkout["work_path"])).write_bytes(b"isi revisi badge")
+        self.call("POST", f"/api/checkouts/{checkout['id']}/submit", "budi",
+                  {"note": "revisi"})
+        edited = self.doc("DC-FIN-002", "budi")
+        self.assertFalse(edited["is_new"], edited)
+        self.assertTrue(edited["is_recently_edited"], edited)
+
+        # Document tree membawa flag yang sama untuk tampilan folder.
+        tree = self.call("GET", "/api/document-tree", "budi")
+        blob = json.dumps(tree)
+        self.assertIn('"is_recently_edited": true', blob)
+        self.assertIn('"is_new": true', blob)
+
+        # Setelah 1 hari badge Diedit hilang; yang Baru dari upload juga hilang.
+        past = clock.iso(clock.utcnow() - timedelta(hours=25))
+        new_past = clock.iso(clock.utcnow() - timedelta(days=2))
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("UPDATE documents SET updated_at = ?"
+                         " WHERE doc_code = 'DC-FIN-002'", (past,))
+            conn.execute("UPDATE documents SET created_at = ?, updated_at = ?"
+                         " WHERE doc_code = ?", (new_past, new_past, doc_code))
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertFalse(self.doc("DC-FIN-002", "budi")["is_recently_edited"])
+        self.assertFalse(self.doc(doc_code, "budi")["is_new"])
+
     def test_26_upload_terinfeksi_ditolak(self):
         self.use_fake_scanner(1, "Eicar-Test-Signature FOUND")
         blocked = self.upload_document(expect=422)
