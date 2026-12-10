@@ -10,6 +10,7 @@ import json
 import mimetypes
 import re
 import sys
+import threading
 import traceback
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,29 @@ from .errors import ApiError
 ROUTES = []
 STATIC_DIR = Path(__file__).with_name("static")
 CLIENT_DIR = Path(__file__).resolve().parents[1] / "client"
+
+# Batas body HTTP: unggahan 20 MB menjadi ~27 MB setelah base64 + JSON.
+MAX_BODY_BYTES = 32 * 1024 * 1024
+
+# Header keamanan untuk semua respons. Halaman memakai script inline kecil
+# (bootstrap/base href), jadi 'unsafe-inline' khusus script/style tetap perlu.
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "frame-src 'self' blob:; "
+    "object-src 'none'; base-uri 'self'; form-action 'self'; "
+    "frame-ancestors 'self'"
+)
 
 # Tiga tampilan terpisah per peran + halaman pemilih peran di "/".
 PAGES = {
@@ -264,9 +288,13 @@ def route(method, pattern):
 
 
 class Api:
-    def __init__(self, gateway, work_smb_base=None):
+    def __init__(self, gateway, work_smb_base=None, trust_actor_header=False):
         self.gateway = gateway
         self.work_smb_base = work_smb_base
+        # Hanya untuk demo/uji: percaya header X-Actor tanpa login. Di produksi
+        # ini harus mati, kalau tidak siapa pun bisa mengaku sebagai ADMIN.
+        self.trust_actor_header = bool(trust_actor_header)
+        self._local = threading.local()  # IP klien per request (thread pool)
 
     @route("GET", r"^/api/health$")
     def health(self, actor, body, params):
@@ -317,11 +345,13 @@ class Api:
 
     @route("GET", r"^/api/client/package$")
     def client_package(self, actor, body, params):
+        self.gateway._actor(actor)  # installer memuat path share internal
         return DownloadResponse("editgw-client.zip", client_package(),
                                 "application/zip")
 
     @route("GET", r"^/api/client/setup\.cmd$")
     def client_setup(self, actor, body, params):
+        self.gateway._actor(actor)
         return DownloadResponse("Pasang-EditGateway.cmd",
                                 client_installer(self.work_base()),
                                 "application/octet-stream")
@@ -350,7 +380,8 @@ class Api:
 
     @route("POST", r"^/api/login$")
     def login(self, actor, body, params):
-        return self.gateway.login(body.get("username"), body.get("password"))
+        return self.gateway.login(body.get("username"), body.get("password"),
+                                  ip=getattr(self._local, "ip", None))
 
     @route("POST", r"^/api/logout$")
     def logout(self, actor, body, params):
@@ -629,22 +660,34 @@ def make_handler(api):
     assets_root = (STATIC_DIR / "assets").resolve()
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = "EditGateway/0.1"
+        # Jangan bocorkan versi Python/server ke klien.
+        server_version = "EditGateway"
+        sys_version = ""
+
+        def version_string(self):
+            return "EditGateway"
 
         def log_message(self, fmt, *args):
             sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
         # ---------------------------------------------------------- helpers
+        def _security_headers(self, page=False):
+            for name, value in SECURITY_HEADERS.items():
+                self.send_header(name, value)
+            if page:
+                self.send_header("Content-Security-Policy", CSP)
+
         def _json(self, status, payload):
             data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            self._security_headers()
             self.end_headers()
             self.wfile.write(data)
 
-        def _file(self, path: Path, content_type: str):
+        def _file(self, path: Path, content_type: str, page=False):
             try:
                 data = path.read_bytes()
             except OSError:
@@ -653,11 +696,12 @@ def make_handler(api):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            self._security_headers(page=page)
             self.end_headers()
             self.wfile.write(data)
 
         def _page(self, name: str):
-            self._file(STATIC_DIR / name, CONTENT_TYPES[".html"])
+            self._file(STATIC_DIR / name, CONTENT_TYPES[".html"], page=True)
 
         def _asset(self, path: str):
             rel = path[len("/assets/"):]
@@ -672,7 +716,16 @@ def make_handler(api):
             self._file(candidate, content_type)
 
         def _body(self):
-            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise ApiError(400, "invalid_length", "Content-Length tidak valid.")
+            if length < 0:
+                raise ApiError(400, "invalid_length", "Content-Length tidak valid.")
+            if length > MAX_BODY_BYTES:
+                raise ApiError(
+                    413, "body_too_large",
+                    f"Ukuran permintaan melebihi batas {MAX_BODY_BYTES // (1024 * 1024)} MB.")
             if not length:
                 return {}
             raw = self.rfile.read(length)
@@ -692,7 +745,7 @@ def make_handler(api):
                              content_disposition(payload.disposition,
                                                  payload.filename))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
+            self._security_headers()
             self.end_headers()
             self.wfile.write(payload.data)
 
@@ -704,8 +757,10 @@ def make_handler(api):
             auth_header = (self.headers.get("Authorization") or "").strip()
             if auth_header.lower().startswith("bearer "):
                 token = auth_header[7:].strip()
-                actor = api.gateway.session_user(token)
-            if not actor:
+                actor = api.gateway.session_user(token)  # None bila tidak valid
+            elif api.trust_actor_header:
+                # Mode demo/uji saja (DOCGW_ALLOW_ACTOR_HEADER=1): tanpa ini
+                # siapa pun yang bisa menjangkau port bisa mengaku ADMIN.
                 actor = (self.headers.get("X-Actor") or "").strip() or None
             allowed_methods = []
             try:
@@ -729,6 +784,10 @@ def make_handler(api):
 
                 body = {}
                 if method == "POST":
+                    content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                    if content_type not in ("application/json", ""):
+                        raise ApiError(415, "unsupported_media_type",
+                                       "Gunakan Content-Type: application/json.")
                     body = self._body()
                 for route_method, pattern, name in ROUTES:
                     match = pattern.match(path)
@@ -738,6 +797,7 @@ def make_handler(api):
                     if route_method != method:
                         continue
                     handler = getattr(api, name)
+                    api._local.ip = self.client_address[0]
                     result = handler(actor, body, params, **match.groupdict())
                     if isinstance(result, DownloadResponse):
                         return self._send_download(result)
@@ -762,8 +822,9 @@ def make_handler(api):
     return Handler
 
 
-def create_server(gateway, host="127.0.0.1", port=8080, work_smb_base=None):
-    api = Api(gateway, work_smb_base)
+def create_server(gateway, host="127.0.0.1", port=8080, work_smb_base=None,
+                  trust_actor_header=False):
+    api = Api(gateway, work_smb_base, trust_actor_header=trust_actor_header)
     server = ThreadingHTTPServer((host, port), make_handler(api))
     server.daemon_threads = True
     return server

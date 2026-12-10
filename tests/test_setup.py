@@ -35,7 +35,8 @@ class SetupCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="editgw-setup-"))
         self.gw = _gateway(self.tmp)
-        self.server = create_server(self.gw, "127.0.0.1", 0)
+        self.server = create_server(self.gw, "127.0.0.1", 0,
+                                    trust_actor_header=True)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()

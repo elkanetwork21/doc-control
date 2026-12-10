@@ -48,7 +48,10 @@ class GatewayCase(unittest.TestCase):
         self.gw = Gateway(db, self.storage, token_ttl_hours=24)
         seed_module.seed(self.gw)
 
-        self.server = create_server(self.gw, "127.0.0.1", 0)
+        # Test memakai header X-Actor untuk menyederhanakan pemanggilan;
+        # produksi butuh login Bearer (lihat tests/test_security.py).
+        self.server = create_server(self.gw, "127.0.0.1", 0,
+                                    trust_actor_header=True)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -371,7 +374,9 @@ class GatewayCase(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("text/css", content_type)
         self.assertIn(".badge", body)
-        self.assertIn('html[data-theme="dark"]', body)
+        # Minifier Tailwind boleh membuang tanda kutip pada nilai atribut.
+        self.assertTrue('html[data-theme=dark]' in body
+                        or 'html[data-theme="dark"]' in body)
 
         status, content_type, _ = self.page("/assets/theme.js")
         self.assertEqual(status, 200)
@@ -415,13 +420,13 @@ class GatewayCase(unittest.TestCase):
         self.assertEqual(status, 401)
 
     def test_17_paket_helper_bisa_diunduh(self):
-        url = f"http://127.0.0.1:{self.port}/api/client/package"
-        with urllib.request.urlopen(url, timeout=15) as response:
-            self.assertEqual(response.status, 200)
-            self.assertEqual(response.headers.get_content_type(), "application/zip")
-            self.assertIn("attachment",
-                          response.headers.get("Content-Disposition", ""))
-            data = response.read()
+        # Installer hanya untuk pengguna yang sudah login.
+        status, _ = self.http("GET", "/api/client/package")
+        self.assertEqual(status, 401)
+        status, headers, data = self.raw("/api/client/package", "it")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get_content_type(), "application/zip")
+        self.assertIn("attachment", headers.get("Content-Disposition", ""))
 
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             names = set(archive.namelist())
@@ -432,14 +437,11 @@ class GatewayCase(unittest.TestCase):
             self.assertIn("-WorkArea", guide)
 
     def test_18_installer_satu_file(self):
-        url = f"http://127.0.0.1:{self.port}/api/client/setup.cmd"
-        with urllib.request.urlopen(url, timeout=15) as response:
-            self.assertEqual(response.status, 200)
-            self.assertEqual(response.headers.get_content_type(),
-                             "application/octet-stream")
-            self.assertIn("Pasang-EditGateway.cmd",
-                          response.headers.get("Content-Disposition", ""))
-            data = response.read()
+        status, headers, data = self.raw("/api/client/setup.cmd", "it")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get_content_type(), "application/octet-stream")
+        self.assertIn("Pasang-EditGateway.cmd",
+                      headers.get("Content-Disposition", ""))
 
         text = data.decode("ascii")
         self.assertTrue(text.startswith("@echo off"))
@@ -480,9 +482,8 @@ class GatewayCase(unittest.TestCase):
         self.assertEqual(config["doc_smb_base"], "\\\\NAS\\DOC-CONTROL")
         self.assertEqual(config["work_smb_base"], "\\\\NAS\\WORK-AREA")
 
-        url = f"http://127.0.0.1:{self.port}/api/client/setup.cmd"
-        with urllib.request.urlopen(url, timeout=15) as response:
-            text = response.read().decode("ascii")
+        _, _, installer = self.raw("/api/client/setup.cmd", "it")
+        text = installer.decode("ascii")
         self.assertIn('set "EDITGW_WORK=\\\\NAS\\WORK-AREA"', text)  # path tertanam
 
         # Dikosongkan -> kembali menanyakan path, config jadi null.

@@ -247,6 +247,32 @@ function warnIfFramed() {
 }
 
 /* ------------------------------------------------------------------ dialog */
+// Validasi field form dialog (dipakai semua halaman). Field boleh membawa
+// metadata: required, minlength, maxlength, pattern, matches, validate.
+function dialogFieldError(field, value, values) {
+  const text = value === undefined || value === null ? "" : String(value);
+  if (field.required && !text.trim()) {
+    return field.requiredMessage || "Kolom ini wajib diisi.";
+  }
+  if (field.minlength && text.length > 0 && text.length < field.minlength) {
+    return field.minlengthMessage ||
+      `Minimal ${field.minlength} karakter (sekarang ${text.length}).`;
+  }
+  if (field.maxlength && text.length > field.maxlength) {
+    return field.maxlengthMessage || `Maksimal ${field.maxlength} karakter.`;
+  }
+  if (field.pattern && text.trim() && !new RegExp(field.pattern).test(text.trim())) {
+    return field.patternMessage || "Format isian belum sesuai.";
+  }
+  if (field.matches && text !== values[field.matches]) {
+    return field.matchesMessage || "Isian tidak sama dengan kolom sebelumnya.";
+  }
+  if (typeof field.validate === "function") {
+    return field.validate(text, values) || "";
+  }
+  return "";
+}
+
 function openDialog(opts) {
   const dlg = $("dlg");
   if (!dlg) return;
@@ -255,26 +281,37 @@ function openDialog(opts) {
   const fieldHtml = fields.map((field) => {
     const id = "dlgf_" + field.name;
     const required = field.required ? "required" : "";
+    const hint = field.hint ? `<p class="field-hint">${esc(field.hint)}</p>` : "";
+    const counter = field.maxlength
+      ? `<small class="char-counter" data-counter="${esc(field.name)}">0/${field.maxlength}</small>`
+      : "";
+    let control;
     if (field.type === "select") {
       const options = (field.options || []).map((opt) =>
         `<option value="${esc(opt.value)}"${String(opt.value) === String(field.value) ? " selected" : ""}>` +
         `${esc(opt.label)}</option>`).join("");
-      return `<label class="field" for="${id}"><span>${esc(field.label)}</span>` +
-        `<select id="${id}" name="${esc(field.name)}" ${required}>${options}</select></label>`;
-    }
-    if (field.type === "textarea") {
-      return `<label class="field" for="${id}"><span>${esc(field.label)}</span>` +
-        `<textarea id="${id}" name="${esc(field.name)}" rows="${field.rows || 3}" ` +
-        `placeholder="${esc(field.placeholder || "")}" ${required}>${esc(field.value || "")}</textarea></label>`;
+      control = `<select id="${id}" name="${esc(field.name)}" ${required}>${options}</select>`;
+    } else if (field.type === "textarea") {
+      control = `<textarea id="${id}" name="${esc(field.name)}" rows="${field.rows || 3}" ` +
+        `placeholder="${esc(field.placeholder || "")}" ` +
+        `${field.maxlength ? `maxlength="${field.maxlength}"` : ""} ${required}>` +
+        `${esc(field.value || "")}</textarea>`;
+    } else {
+      control = `<input id="${id}" name="${esc(field.name)}" type="${esc(field.type || "text")}" ` +
+        `value="${esc(field.value === undefined ? "" : field.value)}" ` +
+        `placeholder="${esc(field.placeholder || "")}" ` +
+        `${field.readonly ? "readonly" : ""} ` +
+        `${field.autocomplete ? `autocomplete="${esc(field.autocomplete)}"` : ""} ` +
+        `${field.inputmode ? `inputmode="${esc(field.inputmode)}"` : ""} ` +
+        `${field.minlength ? `minlength="${field.minlength}"` : ""} ` +
+        `${field.maxlength ? `maxlength="${field.maxlength}"` : ""} ` +
+        `${field.min !== undefined ? `min="${esc(field.min)}"` : ""} ` +
+        `${field.max !== undefined ? `max="${esc(field.max)}"` : ""} ` +
+        `${field.step !== undefined ? `step="${esc(field.step)}"` : ""} ${required}>`;
     }
     return `<label class="field" for="${id}"><span>${esc(field.label)}</span>` +
-      `<input id="${id}" name="${esc(field.name)}" type="${esc(field.type || "text")}" ` +
-      `value="${esc(field.value === undefined ? "" : field.value)}" ` +
-      `placeholder="${esc(field.placeholder || "")}" ` +
-      `${field.readonly ? "readonly" : ""} ` +
-      `${field.min !== undefined ? `min="${esc(field.min)}"` : ""} ` +
-      `${field.max !== undefined ? `max="${esc(field.max)}"` : ""} ` +
-      `${field.step !== undefined ? `step="${esc(field.step)}"` : ""} ${required}></label>`;
+      control + hint + counter +
+      `<p class="field-error" data-error-for="${esc(field.name)}" hidden></p></label>`;
   }).join("");
 
   dlg.innerHTML = `<form class="dialog-form" novalidate>
@@ -294,18 +331,78 @@ function openDialog(opts) {
   const submitBtn = form.querySelector('button[type="submit"]');
   const close = () => { if (dlg.open) dlg.close(); };
 
-  dlg.onclick = (event) => { if (event.target === dlg) close(); };
-  form.querySelector("[data-close]").onclick = close;
+  const showFieldError = (field, message) => {
+    const box = form.querySelector(`[data-error-for="${field.name}"]`);
+    const input = form.elements[field.name];
+    if (box) {
+      box.textContent = message || "";
+      box.hidden = !message;
+    }
+    if (input) {
+      input.classList.toggle("is-invalid", !!message);
+      if (message) input.setAttribute("aria-invalid", "true");
+      else input.removeAttribute("aria-invalid");
+    }
+  };
 
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
+  const readValues = () => {
     const values = {};
     fields.forEach((field) => {
       const input = form.elements[field.name];
       values[field.name] = input ? input.value : "";
     });
-    submitBtn.disabled = true;
+    return values;
+  };
+
+  const updateCounter = (field) => {
+    if (!field.maxlength) return;
+    const counter = form.querySelector(`[data-counter="${field.name}"]`);
+    const input = form.elements[field.name];
+    if (counter && input) {
+      counter.textContent = `${input.value.length}/${field.maxlength}`;
+      counter.classList.toggle("is-near-limit", input.value.length > field.maxlength * 0.9);
+    }
+  };
+
+  form.addEventListener("input", (event) => {
+    const field = fields.find((item) => form.elements[item.name] === event.target);
+    if (!field) return;
+    updateCounter(field);
+    // Bersihkan error begitu pengguna memperbaiki isian.
+    if (!dialogFieldError(field, event.target.value, readValues())) {
+      showFieldError(field, "");
+    }
+  });
+  form.addEventListener("change", (event) => {
+    const field = fields.find((item) => form.elements[item.name] === event.target);
+    if (field) updateCounter(field);
+  });
+
+  form.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.ctrlKey) {
+      event.preventDefault();
+      form.requestSubmit ? form.requestSubmit() : submitBtn.click();
+    }
+  });
+
+  dlg.onclick = (event) => { if (event.target === dlg) close(); };
+  form.querySelector("[data-close]").onclick = close;
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const values = readValues();
+    let firstInvalid = null;
+    fields.forEach((field) => {
+      const message = field.readonly ? "" : dialogFieldError(field, values[field.name], values);
+      showFieldError(field, message);
+      if (message && !firstInvalid) firstInvalid = form.elements[field.name];
+    });
     errorBox.hidden = true;
+    if (firstInvalid) {
+      firstInvalid.focus();
+      return;
+    }
+    submitBtn.disabled = true;
     try {
       await opts.onSubmit(values);
       close();
@@ -317,8 +414,9 @@ function openDialog(opts) {
     }
   });
 
+  fields.forEach(updateCounter);
   dlg.showModal();
-  const first = form.querySelector("input, textarea, select");
+  const first = form.querySelector("input:not([readonly]), textarea, select");
   if (first) setTimeout(() => first.focus(), 40);
 }
 

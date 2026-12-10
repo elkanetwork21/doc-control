@@ -12,18 +12,41 @@ import urllib.request
 from pathlib import Path
 
 
-def call(base_url, method, path, actor=None, body=None):
+# Demo memakai akun seed (password default "password123") dan login sungguhan;
+# gateway produksi tidak lagi menerima header X-Actor tanpa sesi.
+DEMO_PASSWORDS = {}
+TOKENS = {}
+
+
+def _send(base_url, method, path, token=None, body=None):
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(base_url + path, data=data, method=method)
     if data is not None:
         request.add_header("Content-Type", "application/json")
-    if actor:
-        request.add_header("X-Actor", actor)
+    if token:
+        request.add_header("Authorization", "Bearer " + token)
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
             return response.status, json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read() or b"{}")
+
+
+def login(base_url, username, password):
+    status, payload = _send(base_url, "POST", "/api/login",
+                            body={"username": username, "password": password})
+    if status != 200:
+        raise SystemExit(f"Login {username} gagal: {payload.get('message', status)}")
+    TOKENS[username] = payload["token"]
+    return payload["token"]
+
+
+def call(base_url, method, path, actor=None, body=None):
+    token = None
+    if actor:
+        token = TOKENS.get(actor) or login(base_url, actor,
+                                          DEMO_PASSWORDS.get(actor, "password123"))
+    return _send(base_url, method, path, token=token, body=body)
 
 
 def step(title):
@@ -71,9 +94,11 @@ def main():
 
     step("5. budi mengedit file di work area (bukan di DOC-CONTROL)")
     work_file = work_root / checkout["work_path"]
-    original = work_file.read_text(encoding="utf-8")
-    work_file.write_text(original + "\n[revisi dari budi]\n", encoding="utf-8")
-    print(f"  {work_file}  (+{len('[revisi dari budi]')} karakter)")
+    # Dokumen demo bisa berupa biner (xlsx/docx/pdf), jadi edit dilakukan
+    # di level byte — sama seperti aplikasi desktop yang menyimpan filenya.
+    added = b"\n[revisi dari budi]\n"
+    work_file.write_bytes(work_file.read_bytes() + added)
+    print(f"  {work_file}  (+{len(added)} byte)")
 
     step("6. budi submit -> ditulis balik + snapshot versi lama")
     status, submitted = call(base, "POST",

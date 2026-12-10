@@ -8,6 +8,7 @@ menang.
 import base64
 import csv
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -16,6 +17,8 @@ import secrets
 import shutil
 import sqlite3
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from . import clock
@@ -29,7 +32,14 @@ from .storage import is_nas_metadata, strip_nas_stream
 TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # tanpa I, O, 0, 1
 MAX_DURATION_HOURS = 168.0
 MAX_REASON_LEN = 500
-MIN_PASSWORD_LEN = 6
+MIN_PASSWORD_LEN = 8
+MAX_PASSWORD_LEN = 256
+# Sesi login: token acak disimpan sebagai hash, masa berlaku bisa diatur IT.
+SESSION_HOURS = max(1.0, float(os.environ.get("DOCGW_SESSION_HOURS", "12")))
+# Batas percobaan login (per akun+IP dan per IP) untuk menahan brute force.
+LOGIN_MAX_FAILURES = 5
+LOGIN_IP_MAX_FAILURES = 20
+LOGIN_WINDOW_SECONDS = 15 * 60
 # Kolom template impor pengguna, urutannya dipakai juga oleh file CSV.
 USER_TEMPLATE_COLUMNS = ("username", "display_name", "email", "role",
                          "department", "password")
@@ -39,6 +49,7 @@ USER_TEMPLATE_SAMPLE = ("contoh.user", "Contoh Pengguna",
                         "password123")
 MAX_IMPORT_USERS = 500
 DEPARTMENT_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{1,19}$")
+USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$")
 DOC_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$")
 
 # Path share NAS: UNC \\NAS\SHARE[\sub] atau drive W:[\sub].
@@ -129,23 +140,115 @@ def hash_token(plain):
     return hashlib.sha256(plain.strip().upper().encode()).hexdigest()
 
 
-def _hash_password(password):
-    salt = secrets.token_hex(8)
-    h = hashlib.sha256((salt + ":" + (password or "")).encode()).hexdigest()
-    return f"{salt}:{h}"
+# Format: pbkdf2_sha256$<iterations>$<salt hex>$<hash hex>. PBKDF2 lambat
+# dengan sengaja supaya hash bocor tidak bisa di-brute force secepat SHA-256.
+PBKDF2_ITERATIONS = 260000
+PBKDF2_PREFIX = "pbkdf2_sha256"
+
+
+def _hash_password(password, iterations=PBKDF2_ITERATIONS):
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", str(password or "").encode("utf-8"),
+        bytes.fromhex(salt), iterations)
+    return f"{PBKDF2_PREFIX}${iterations}${salt}${digest.hex()}"
+
+
+def _password_needs_rehash(stored):
+    if not stored:
+        return True
+    if not stored.startswith(PBKDF2_PREFIX + "$"):
+        return True  # hash lama (SHA-256 cepat) atau kosong
+    try:
+        iterations = int(stored.split("$", 3)[1])
+    except (IndexError, ValueError):
+        return True
+    return iterations < PBKDF2_ITERATIONS
 
 
 def _verify_password(password, stored):
-    if not stored or ":" not in stored:
+    """Bandingkan password dengan hash lama (sha256 salt:hash) maupun PBKDF2."""
+    if not stored:
         return False
-    salt, h = stored.split(":", 1)
-    return hashlib.sha256((salt + ":" + (password or "")).encode()).hexdigest() == h
+    if stored.startswith(PBKDF2_PREFIX + "$"):
+        try:
+            _prefix, iterations, salt, expected = stored.split("$", 3)
+            digest = hashlib.pbkdf2_hmac(
+                "sha256", str(password or "").encode("utf-8"),
+                bytes.fromhex(salt), int(iterations))
+        except (ValueError, IndexError):
+            return False
+        return hmac.compare_digest(digest.hex(), expected)
+    if ":" not in stored:
+        return False
+    salt, expected = stored.split(":", 1)
+    digest = hashlib.sha256((salt + ":" + (password or "")).encode()).hexdigest()
+    return hmac.compare_digest(digest, expected)
 
 
-def _check_password(password):
-    if not password or len(str(password)) < MIN_PASSWORD_LEN:
+def _check_password(password, username=None):
+    text = str(password or "")
+    if not text or len(text) < MIN_PASSWORD_LEN:
         raise ApiError(400, "invalid_password",
                        f"Password minimal {MIN_PASSWORD_LEN} karakter.")
+    if len(text) > MAX_PASSWORD_LEN:
+        raise ApiError(400, "invalid_password",
+                       f"Password maksimal {MAX_PASSWORD_LEN} karakter.")
+    if username and text.strip().lower() == str(username).strip().lower():
+        raise ApiError(400, "invalid_password",
+                       "Password tidak boleh sama dengan username.")
+
+
+def session_key(token):
+    """Token sesi disimpan sebagai hash: bocornya database bukan sesi hidup."""
+    return hashlib.sha256(("editgw-session:" + str(token or "")).encode()).hexdigest()
+
+
+# Hash tiruan untuk menyamakan waktu respons saat username tidak dikenal.
+_DUMMY_PASSWORD_HASH = _hash_password(secrets.token_hex(16))
+
+
+class _LoginThrottle:
+    """Penghitung percobaan login gagal di memori proses.
+
+    Cukup untuk satu gateway; bila nanti multi-node, pindahkan ke tabel DB
+    atau Redis.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._hits = {}
+
+    def remaining(self, keys):
+        now = time.monotonic()
+        with self._lock:
+            self._purge(now)
+            blocked = []
+            for key, limit in keys:
+                entry = self._hits.get(key)
+                if entry and entry[0] >= limit:
+                    blocked.append(
+                        max(1, int(entry[1] + LOGIN_WINDOW_SECONDS - now)))
+            return max(blocked) if blocked else 0
+
+    def fail(self, keys):
+        now = time.monotonic()
+        with self._lock:
+            self._purge(now)
+            for key, _limit in keys:
+                count, _started = self._hits.get(key, (0, now))
+                self._hits[key] = (count + 1, now)
+
+    def reset(self, keys):
+        with self._lock:
+            for key, _limit in keys:
+                self._hits.pop(key, None)
+
+    def _purge(self, now):
+        stale = [key for key, (_count, started) in self._hits.items()
+                 if now - started > LOGIN_WINDOW_SECONDS]
+        for key in stale:
+            self._hits.pop(key, None)
 
 
 class Gateway:
@@ -158,16 +261,18 @@ class Gateway:
         # None = ikuti konfigurasi env (DOCGW_AV_*). Test boleh menyuntik
         # scanner palsu supaya hasilnya deterministik.
         self.scanner = scanner if scanner is not None else AntivirusScanner.from_env()
+        self._login_throttle = _LoginThrottle()
 
     # ------------------------------------------------------------------ util
     def _actor(self, username):
         if not username:
             raise ApiError(401, "unauthenticated",
-                           "Header X-Actor wajib diisi (di produksi: sesi DSM/LDAP).")
+                           "Sesi tidak valid. Silakan masuk kembali.")
         row = self.db.conn().execute(
             "SELECT * FROM users WHERE username = ?", (username,)).fetchone()
         if row is None:
-            raise ApiError(401, "unauthenticated", f"User tidak dikenal: {username}")
+            raise ApiError(401, "unauthenticated",
+                           "Sesi tidak valid. Silakan masuk kembali.")
         if not row["active"]:
             raise ApiError(403, "forbidden", f"User nonaktif: {username}")
         return row
@@ -1365,6 +1470,13 @@ class Gateway:
                 extra={"scan": scan.as_dict()})
         title = (title or "").strip() or filename
         reason = (reason or "").strip()
+        if len(title) > 200:
+            self.storage.drop_staging(staging)
+            raise ApiError(400, "invalid_input", "Judul maksimal 200 karakter.")
+        if len(reason) > MAX_REASON_LEN:
+            self.storage.drop_staging(staging)
+            raise ApiError(400, "invalid_input",
+                           f"Alasan maksimal {MAX_REASON_LEN} karakter.")
         now = clock.iso(self.now())
         doc_type = None
         if doc_type_id is not None:
@@ -2021,58 +2133,108 @@ class Gateway:
         return {"path": new_relative}
 
     # --------------------------------------------------------------- auth
+    @staticmethod
+    def _revoke_sessions(conn, username, keep_key=None):
+        """Hapus sesi login milik user (mis. setelah ganti/reset password)."""
+        if keep_key:
+            conn.execute("DELETE FROM sessions WHERE username = ? AND token != ?",
+                         (username, keep_key))
+        else:
+            conn.execute("DELETE FROM sessions WHERE username = ?", (username,))
+
     def session_user(self, token):
         if not token:
             return None
+        key = session_key(token)
         row = self.db.conn().execute(
-            "SELECT username, expires_at FROM sessions WHERE token = ?", (token,)).fetchone()
+            "SELECT username, expires_at FROM sessions WHERE token = ?", (key,)).fetchone()
         if row is None:
             return None
         if row["expires_at"] < clock.iso(self.now()):
             try:
-                self.db.conn().execute("DELETE FROM sessions WHERE token = ?", (token,))
+                self.db.conn().execute("DELETE FROM sessions WHERE token = ?", (key,))
                 self.db.conn().commit()
             except Exception:
                 pass
             return None
+        # Sesi milik akun yang sudah dinonaktifkan/dihapus langsung tidak berlaku.
+        user = self.db.conn().execute(
+            "SELECT active FROM users WHERE username = ?",
+            (row["username"],)).fetchone()
+        if user is None or not user["active"]:
+            return None
         return row["username"]
 
-    def login(self, username, password):
+    def _login_keys(self, ip, username):
+        ip = (ip or "-").strip() or "-"
+        return [(f"user:{ip}:{(username or '').strip().lower()}", LOGIN_MAX_FAILURES),
+                (f"ip:{ip}", LOGIN_IP_MAX_FAILURES)]
+
+    def login(self, username, password, ip=None):
         username = (username or "").strip()
         if not username or password is None:
             raise ApiError(400, "invalid_input", "Username dan password wajib diisi.")
+        if len(username) > 64 or len(str(password)) > MAX_PASSWORD_LEN:
+            raise ApiError(401, "invalid_credentials", "Username atau password salah.")
+        keys = self._login_keys(ip, username)
+        wait = self._login_throttle.remaining(keys)
+        if wait:
+            raise ApiError(
+                429, "too_many_attempts",
+                "Terlalu banyak percobaan login. Coba lagi dalam "
+                f"{max(1, wait // 60)} menit.",
+                extra={"retry_after": wait})
+
         row = self.db.conn().execute(
             "SELECT * FROM users WHERE username = ?", (username,)).fetchone()
         if row is None or not row["active"]:
+            # Verifikasi tiruan supaya waktu respons tidak membocorkan apakah
+            # username terdaftar, lalu catat percobaan gagal.
+            _verify_password(password, _DUMMY_PASSWORD_HASH)
+            self._login_throttle.fail(keys)
+            self._audit(self.db.conn(), username or "-", "auth.login_failed",
+                        "session", (ip or "")[:64], {"reason": "unknown_or_inactive"})
             raise ApiError(401, "invalid_credentials", "Username atau password salah.")
         if not _verify_password(password, row["password_hash"]):
+            self._login_throttle.fail(keys)
+            self._audit(self.db.conn(), username, "auth.login_failed",
+                        "session", (ip or "")[:64], {"reason": "wrong_password"})
             raise ApiError(401, "invalid_credentials", "Username atau password salah.")
+
+        self._login_throttle.reset(keys)
         token = secrets.token_urlsafe(32)
+        key = session_key(token)
         now = clock.iso(self.now())
-        expires = clock.iso(clock.plus_hours(self.now(), 24 * 7))
-        self.db.conn().execute(
-            "INSERT INTO sessions (token, username, created_at, expires_at) VALUES (?,?,?,?)",
-            (token, username, now, expires))
-        self.db.conn().commit()
-        self._audit(self.db.conn(), username, "auth.login", "session", token[:8], {})
+        expires = clock.iso(clock.plus_hours(self.now(), SESSION_HOURS))
+        with self.db.write() as conn:
+            # Bersihkan sesi kedaluwarsa dan batasi sesi hidup per akun.
+            conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+            conn.execute(
+                "DELETE FROM sessions WHERE username = ? AND token NOT IN"
+                " (SELECT token FROM sessions WHERE username = ?"
+                " ORDER BY created_at DESC LIMIT 19)", (username, username))
+            conn.execute(
+                "INSERT INTO sessions (token, username, created_at, expires_at)"
+                " VALUES (?,?,?,?)", (key, username, now, expires))
+            # Password hash lama (SHA-256 cepat) di-upgrade diam-diam.
+            if _password_needs_rehash(row["password_hash"]):
+                conn.execute("UPDATE users SET password_hash = ? WHERE username = ?",
+                             (_hash_password(password), username))
+            self._audit(conn, username, "auth.login", "session", key[:12], {})
         return {"token": token, "expires_at": expires,
                 "user": self._user_payload(username)}
 
     def logout(self, token):
         if token:
-            self.db.conn().execute("DELETE FROM sessions WHERE token = ?", (token,))
+            key = session_key(token)
+            self.db.conn().execute("DELETE FROM sessions WHERE token = ?", (key,))
             self.db.conn().commit()
         return {"ok": True}
 
     def list_users(self, actor_name=None):
-        if actor_name:
-            try:
-                actor = self._actor(actor_name)
-            except Exception:
-                actor = None
-        else:
-            actor = None
-        if actor is not None and actor["role"] == "ADMIN":
+        """Daftar pengguna; wajib login (bukan lagi endpoint publik)."""
+        actor = self._actor(actor_name)
+        if actor["role"] == "ADMIN":
             rows = self.db.conn().execute(
                 "SELECT username, display_name, email, role, department, active, created_at"
                 " FROM users ORDER BY username").fetchall()
@@ -2184,6 +2346,13 @@ class Gateway:
         display_name = (display_name or "").strip()
         if not username or not display_name:
             raise ApiError(400, "invalid_input", "Username dan nama wajib diisi.")
+        if not USERNAME_RE.match(username):
+            raise ApiError(
+                400, "invalid_username",
+                "Username 3-32 karakter: huruf, angka, titik, garis bawah, "
+                "atau strip (tanpa spasi).")
+        if len(display_name) > 80:
+            raise ApiError(400, "invalid_input", "Nama maksimal 80 karakter.")
         if role not in ("USER", "DOC_CONTROL", "ADMIN"):
             raise ApiError(400, "invalid_role", "Peran tidak valid.")
         department = (department or "").strip().upper()
@@ -2193,7 +2362,7 @@ class Gateway:
             department = ""  # Dokumen Control/IT melihat semua departemen.
         if not password:
             raise ApiError(400, "invalid_password", "Password wajib diisi.")
-        _check_password(password)
+        _check_password(password, username)
         if self.db.conn().execute(
                 "SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
             raise ApiError(409, "duplicate_user", "Username sudah dipakai.")
@@ -2223,7 +2392,7 @@ class Gateway:
         if role is not None and role not in ("USER", "DOC_CONTROL", "ADMIN"):
             raise ApiError(400, "invalid_role", "Peran tidak valid.")
         if password:
-            _check_password(password)
+            _check_password(password, username)
         new_role = role if role is not None else row["role"]
         new_department = (department.strip().upper() if department is not None
                           else (row["department"] or ""))
@@ -2251,6 +2420,10 @@ class Gateway:
         self.db.conn().execute(
             "UPDATE users SET " + ", ".join(fields) + " WHERE username = ?",
             args)
+        # Password direset, role diganti, atau akun dinonaktifkan: sesi lama
+        # tidak boleh tetap hidup.
+        if password or (role is not None and role != row["role"]) or new_active == 0:
+            self._revoke_sessions(self.db.conn(), username)
         self.db.conn().commit()
         self._audit(self.db.conn(), actor["username"], "USER_UPDATE", "user", username,
                     {"role": role, "active": active,
@@ -2268,6 +2441,7 @@ class Gateway:
         if row is None:
             raise ApiError(404, "not_found", "Pengguna tidak ditemukan.")
         try:
+            self._revoke_sessions(self.db.conn(), username)
             self.db.conn().execute("DELETE FROM users WHERE username = ?", (username,))
             self.db.conn().commit()
         except Exception:
@@ -2365,13 +2539,16 @@ class Gateway:
             raise ApiError(401, "invalid_credentials", "Password saat ini salah.")
         if not new_password:
             raise ApiError(400, "invalid_password", "Password baru wajib diisi.")
-        _check_password(new_password)
+        _check_password(new_password, actor["username"])
         if current_password == new_password:
             raise ApiError(400, "invalid_password",
                            "Password baru harus berbeda dari password lama.")
         self.db.conn().execute(
             "UPDATE users SET password_hash = ? WHERE username = ?",
             (_hash_password(new_password), actor["username"]))
+        # Semua sesi lain milik akun ini dicabut; sesi yang sedang dipakai
+        # untuk mengganti password tetap hidup supaya UI tidak terlempar.
+        self._revoke_sessions(self.db.conn(), actor["username"])
         self.db.conn().commit()
         self._audit(self.db.conn(), actor["username"], "user.password_changed",
                     "user", actor["username"], {})
@@ -2494,7 +2671,7 @@ class Gateway:
                " r.requester, u.display_name AS requester_name,"
                " u.department AS requester_department,"
                " r.reason, r.duration_hours, r.status AS request_status,"
-               " t.token_plain AS token_plain, t.expires_at AS token_expires_at, t.uses AS token_uses, t.max_uses AS token_max_uses,"
+               " t.expires_at AS token_expires_at, t.uses AS token_uses, t.max_uses AS token_max_uses,"
                " t.used_at AS token_used_at, t.revoked_at AS token_revoked_at, t.created_at AS token_created_at,"
                " r.created_at AS request_created_at"
                " FROM tokens t JOIN requests r ON r.id = t.request_id"
@@ -2530,7 +2707,8 @@ class Gateway:
                 "max_uses": row["token_max_uses"],
                 "used": used,
                 "unused": (not used and not row["token_revoked_at"]),
-                "token": row["token_plain"],
+                # Token mentah tidak bisa dilihat lagi setelah disetujui.
+                "token": None,
                 "created_at": row["token_created_at"],
                 "request_created_at": row["request_created_at"],
             })
@@ -2628,10 +2806,12 @@ class Gateway:
                 " reviewed_at = ?, reviewer_note = ? WHERE id = ?",
                 (actor["username"], clock.iso(now), (note or "").strip() or None,
                  request_id))
+            # Token mentah hanya dikembalikan sekali di respons approve; yang
+            # disimpan cuma hash-nya (token_plain dibiarkan NULL).
             conn.execute(
                 "INSERT INTO tokens (request_id, token_hash, token_plain, expires_at, max_uses,"
-                " created_at) VALUES (?, ?, ?, ?, 1, ?)",
-                (request_id, hash_token(plain), plain, expires_at, clock.iso(now)))
+                " created_at) VALUES (?, ?, NULL, ?, 1, ?)",
+                (request_id, hash_token(plain), expires_at, clock.iso(now)))
             # Token mentah TIDAK pernah masuk audit log.
             self._audit(conn, actor["username"], "request.approved", "request", request_id,
                         {"token_expires_at": expires_at})

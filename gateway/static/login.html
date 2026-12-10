@@ -133,6 +133,7 @@
                   </svg>
                 </button>
               </span>
+              <p class="field-hint hide" id="capsHint">Caps Lock sedang aktif.</p>
             </label>
 
             <p class="dialog-error" id="loginError" hidden></p>
@@ -166,6 +167,26 @@
   (async function () {
     const toggle = document.getElementById("togglePassword");
     const password = document.getElementById("password");
+    const username = document.getElementById("username");
+    const capsHint = document.getElementById("capsHint");
+
+    // Ingat username (bukan password) supaya login berikutnya lebih cepat.
+    try {
+      const saved = localStorage.getItem("editgw.username");
+      if (saved && username && !username.value) username.value = saved;
+    } catch (e) { /* mode privat */ }
+
+    const showCaps = (event) => {
+      if (!capsHint) return;
+      const on = event.getModifierState && event.getModifierState("CapsLock");
+      capsHint.classList.toggle("hide", !on);
+    };
+    if (password) {
+      password.addEventListener("keydown", showCaps);
+      password.addEventListener("keyup", showCaps);
+      password.addEventListener("blur", () => capsHint && capsHint.classList.add("hide"));
+    }
+
     if (toggle && password) {
       toggle.addEventListener("click", function () {
         const show = password.type === "password";
@@ -197,12 +218,19 @@
     } catch (e) { /* belum login atau sesi habis */ }
     document.getElementById("sessionCheck").classList.add("hide");
     document.getElementById("loginForm").classList.remove("hide");
-    document.getElementById("username").focus();
+    (username.value ? password : username).focus();
 
     document.getElementById("loginForm").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const err = document.getElementById("loginError");
+      const submitBtn = ev.target.querySelector('button[type="submit"]');
+      const submitHtml = submitBtn ? submitBtn.innerHTML : "";
+      const typedUser = document.getElementById("username").value.trim();
       err.hidden = true;
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Memeriksa…";
+      }
       try {
         const data = await api("api/login", {
           method: "POST",
@@ -212,6 +240,7 @@
           },
         });
         localStorage.setItem("editgw.token", data.token);
+        try { localStorage.setItem("editgw.username", typedUser); } catch (e2) { /* privat */ }
         App.token = data.token;
         const role = data.user.role;
         const page = role === "ADMIN" ? "administrator" : role === "DOC_CONTROL" ? "doc-control" : "user";
@@ -219,6 +248,13 @@
       } catch (e) {
         err.textContent = e.message || "Gagal masuk.";
         err.hidden = false;
+        document.getElementById("password").value = "";
+        document.getElementById("password").focus();
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = submitHtml;
+        }
       }
     });
   })();

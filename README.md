@@ -12,7 +12,8 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
 
 - Permintaan edit → approve/reject oleh `DOC_CONTROL` (alasan wajib saat reject).
 - Token `DC-XXXX-XXXX-XXXX`: acak, disimpan sebagai hash, **sekali pakai**,
-  terikat ke pemohon, dan bisa dicabut. Masa sesi dihitung sejak token
+  ditampilkan sekali saat disetujui (tidak bisa dilihat ulang), terikat ke
+  pemohon, dan bisa dicabut. Masa sesi dihitung sejak token
   di-redeem memakai durasi yang diajukan pegawai, jadi token tidak kedaluwarsa
   sebelum sempat dipakai dan Dokumen Control tidak perlu memilih waktu lagi.
 - Notifikasi email (SMTP) yang bisa diatur IT: pengajuan baru masuk ke email
@@ -77,7 +78,8 @@ Tidak ada ACL yang diubah, dan dokumen control tidak pernah membuka DSM.
   path jaringan → ringkasan) dengan pemeriksaan database, folder, dan antivirus.
   Muncul otomatis pada instalasi baru, terkunci setelah selesai, dan pengaturan
   lanjutan tetap di halaman Administrator.
-- Skrip demo + 50 test (end-to-end + unit pemindai virus + setup wizard).
+- Skrip demo + 62 test (end-to-end + unit pemindai virus + setup wizard +
+  regresi keamanan: login, hash PBKDF2, throttle, token sesi/dokumen).
 
 ## Coba cepat
 
@@ -202,8 +204,11 @@ transaksi DB di-rollback, jadi user bisa mencoba lagi selama token berlaku.
 
 ## API
 
-Semua butuh header `X-Actor: <username>` (kecuali `/api/health`, `/api/setup`,
-`/api/setup/status`, `/api/users`, dan endpoint helper `/api/client/*`).
+Semua butuh sesi login: `Authorization: Bearer <token>` dari `POST /api/login`
+(kecuali `/api/health`, `/api/setup`, `/api/setup/status`, dan `/api/login`).
+Endpoint `/api/users` dan helper `/api/client/*` juga wajib login. Header
+`X-Actor` **tidak** diterima secara default; hanya bila gateway dijalankan
+dengan `DOCGW_ALLOW_ACTOR_HEADER=1` untuk demo/uji.
 
 `/api/documents` otomatis difilter per departemen: role `USER` hanya melihat
 dokumen dengan `department` miliknya, sedangkan `DOC_CONTROL` dan `ADMIN`
@@ -220,9 +225,9 @@ token, dan submit — jadi bukan hanya filter tampilan.
 | GET | `/api/settings/browse?path=` | ADMIN | daftar sub-folder server untuk pemilih folder (default: root) |
 | POST | `/api/settings` | ADMIN | `{doc_smb_base?, work_smb_base?, doc_root?, work_root?, smtp_*}` — path share, folder server, dan konfigurasi email; mengisi `doc_root` ikut mendaftarkan file yang sudah ada (`sync`) |
 | POST | `/api/settings/email/test` | ADMIN | `{to?}` — kirim email uji dengan konfigurasi SMTP tersimpan |
-| GET | `/api/client/setup.cmd` | - | installer 1 file (`Pasang-EditGateway.cmd`), path WORK-AREA sudah di dalamnya |
-| GET | `/api/client/package` | - | zip helper `editgw://` (+ petunjuk pasang), versi manual |
-| GET | `/api/users` | - | daftar aktor demo (UI) |
+| GET | `/api/client/setup.cmd` | user | installer 1 file (`Pasang-EditGateway.cmd`), path WORK-AREA sudah di dalamnya |
+| GET | `/api/client/package` | user | zip helper `editgw://` (+ petunjuk pasang), versi manual |
+| GET | `/api/users` | user | daftar pengguna (ADMIN melihat email & status) |
 | POST | `/api/me/password` | user | `{current_password, new_password}` — ganti password sendiri |
 | GET | `/api/documents?q=` | user | daftar dokumen + status + hash (difilter per departemen untuk USER) |
 | GET | `/api/document-tree` | user | hirarki folder DOC-CONTROL beserta file (folder ikut tampil); USER hanya folder departemennya |
@@ -266,11 +271,18 @@ token, dan submit — jadi bukan hanya filter tampilan.
 Contoh:
 
 ```bash
-curl -s -X POST localhost:8080/api/requests -H 'X-Actor: budi' \
+TOKEN=$(curl -s -X POST localhost:8080/api/login \
   -H 'Content-Type: application/json' \
+  -d '{"username":"budi","password":"password123"}' | \
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+
+curl -s -X POST localhost:8080/api/requests \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"doc_code":"DC-OPS-001","reason":"update SOP","duration_hours":4}'
 
-curl -s -X POST localhost:8080/api/requests/1/approve -H 'X-Actor: dewi' \
+# Setujui sebagai Dokumen Control: login akun dewi dulu, lalu pakai tokennya.
+curl -s -X POST localhost:8080/api/requests/1/approve \
+  -H "Authorization: Bearer $DEWI_TOKEN" \
   -H 'Content-Type: application/json' -d '{}'
 ```
 
@@ -621,11 +633,45 @@ sekali, jalankan proses sebagai UID yang punya ACL RW hanya di kedua share itu,
 lalu pilih folder `DOC-CONTROL`/`WORK-AREA` dari halaman IT. Contoh compose
 lengkapnya ada di **[docs/INSTALL-NAS.md](docs/INSTALL-NAS.md)**.
 
-## Yang sengaja belum ada (jangan dikira sudah aman)
+## Keamanan untuk produksi
 
-- **Autentikasi**: `X-Actor` hanya untuk POC dan bisa dipalsukan. Produksi
-  harus sesi DSM/LDAP/SSO, plus pemetaan user → role.
-- **HTTPS**: belum ada TLS/redirect.
+Yang sudah diperkeras:
+
+- **Login wajib** — bukan lagi header `X-Actor`. Sesi berupa Bearer token acak;
+  di database hanya disimpan hash SHA-256-nya, kedaluwarsa mengikuti
+  `DOCGW_SESSION_HOURS` (default 12 jam), dan semua sesi akun dicabut saat
+  password direset/diganti, role berubah, atau akun dinonaktifkan.
+- **Password** disimpan dengan PBKDF2-HMAC-SHA256 (260.000 iterasi, salt acak).
+  Hash lama (SHA-256 cepat) otomatis di-upgrade saat login berikutnya.
+  Minimal 8 karakter dan tidak boleh sama dengan username.
+- **Throttle login**: 5 kegagalan per akun+IP atau 20 per IP dalam 15 menit
+  → `429 too_many_attempts`; kegagalan dicatat di audit (`auth.login_failed`).
+- **Token dokumen** hanya ditampilkan sekali saat disetujui; yang tersimpan di
+  `tokens` cuma hash. Daftar token tidak bisa lagi membocorkan token mentah.
+- **Paksaan input**: body HTTP dibatasi 32 MB, API POST wajib JSON, panjang
+  judul/alasan unggahan dibatasi, dan nama file staging dirapikan/dipendekkan.
+- **Header keamanan** di semua respons: `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`,
+  `Permissions-Policy`, plus CSP ketat untuk halaman (script/style inline milik
+  aplikasi sendiri diizinkan; tidak ada sumber eksternal).
+- Endpoint `/api/users` dan installer `/api/client/*` tidak lagi publik.
+
+Yang **masih** harus dilakukan IT sebelum produksi:
+
+- **HTTPS**: terminasi TLS di reverse proxy NAS (DSM/nginx) dan arahkan ke
+  gateway; jangan buka port plain HTTP ke LAN. Sesi di browser disimpan di
+  `localStorage`, jadi XSS adalah risiko utama — CSP di atas membantu, tapi
+  HTTPS wajib.
+- **SSO/LDAP** bila perusahaan memintanya: alur `login`/`users`/`role` sudah
+  terpusat di `Gateway`, tinggal mengganti sumber identitas.
+- **Konsol SQL** (`/api/db/query`, backup/restore) sengaja hanya untuk ADMIN.
+  Batasi akses halaman Administrator ke jaringan IT/VPN; konsol ini bisa
+  mengubah seluruh data.
+- **Password SMTP** tersimpan di tabel `settings` sebagai teks biasa (tidak
+  pernah dikirim balik ke browser). Kalau backup database bocor, ganti
+  kredensial SMTP.
+- Untuk demo saja: `DOCGW_ALLOW_ACTOR_HEADER=1` mengaktifkan kembali header
+  `X-Actor` tanpa login. Jangan pernah dipakai di produksi.
 - **Notifikasi**: email SMTP dan lonceng dalam aplikasi sudah ada; belum ada
   pengingat H-1 expiry atau kanal WhatsApp.
 - **Antivirus**: unggahan dokumen baru sudah dipindai ClamAV; file hasil edit
@@ -640,10 +686,11 @@ lengkapnya ada di **[docs/INSTALL-NAS.md](docs/INSTALL-NAS.md)**.
 
 ## Catatan pengujian di mesin ini
 
-- `python3 -m unittest discover -s tests -v` → **50 test lulus** (termasuk
+- `python3 -m unittest discover -s tests -v` → **62 test lulus** (termasuk
   pemindaian upload: bersih, terinfeksi, pemindai tidak tersedia, inisialisasi
-  akun admin produksi tanpa data demo, serta pratinjau: inline PDF, isolasi
-  departemen, file staging, traversal, dan format yang ditolak).
+  akun admin produksi tanpa data demo, pratinjau: inline PDF, isolasi
+  departemen, file staging, traversal, format yang ditolak, serta regresi
+  keamanan di `tests/test_security.py`).
 - Pemindaian `clamd` sungguhan tidak diuji di sandbox ini (tidak ada ClamAV);
   yang diuji adalah parsing balasan clamd dan jalur `clamscan` lewat binary
   palsu, plus perilaku gagal-tertutup saat pemindai tidak ada.

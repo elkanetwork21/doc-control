@@ -163,7 +163,8 @@
             <label class="field mb-0" for="tokenInput">
               <span>Token dari Dokumen Control</span>
               <input id="tokenInput" class="token-input" placeholder="DC-XXXX-XXXX-XXXX"
-                     autocomplete="off" spellcheck="false">
+                     autocomplete="off" spellcheck="false" maxlength="15"
+                     inputmode="text" pattern="DC-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}">
             </label>
             <button class="btn primary w-full" type="submit">Redeem token</button>
             <span class="small muted">Satu token = satu sesi edit. Batas waktunya mengikuti durasi yang disetujui.</span>
@@ -215,11 +216,12 @@
             </label>
             <label class="field mb-0" for="uploadTitle">
               <span>Judul</span>
-              <input id="uploadTitle" placeholder="Terisi otomatis dari nama file">
+              <input id="uploadTitle" placeholder="Terisi otomatis dari nama file" maxlength="200">
             </label>
             <label class="field mb-0" for="uploadReason">
               <span>Alasan / keterangan</span>
-              <textarea id="uploadReason" rows="3" placeholder="Contoh: SOP baru untuk penerimaan barang"></textarea>
+              <textarea id="uploadReason" rows="3" maxlength="500"
+                        placeholder="Contoh: SOP baru untuk penerimaan barang"></textarea>
             </label>
           </div>
         </div>
@@ -266,7 +268,7 @@
       <section class="card">
         <div class="card-head">
           <h2>Ganti password</h2>
-          <span class="hint">minimal 6 karakter</span>
+          <span class="hint">minimal 8 karakter</span>
         </div>
         <form id="passwordForm" class="grid gap-3" novalidate>
           <label class="field mb-0" for="pwdCurrent">
@@ -275,11 +277,11 @@
           </label>
           <label class="field mb-0" for="pwdNew">
             <span>Password baru</span>
-            <input id="pwdNew" type="password" autocomplete="new-password" minlength="6" required>
+            <input id="pwdNew" type="password" autocomplete="new-password" minlength="8" required>
           </label>
           <label class="field mb-0" for="pwdConfirm">
             <span>Ulangi password baru</span>
-            <input id="pwdConfirm" type="password" autocomplete="new-password" minlength="6" required>
+            <input id="pwdConfirm" type="password" autocomplete="new-password" minlength="8" required>
           </label>
           <div class="row-between">
             <span class="muted small" id="pwdStatus">Belum ada perubahan.</span>

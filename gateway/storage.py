@@ -316,7 +316,14 @@ def _sanitize_filename(name):
     name = name.strip(" .")
     if not name or name in (".", ".."):
         return ""
-    return name
+    # Batasi panjang (sisakan ruang untuk prefiks staging di filesystem).
+    if len(name) > 150:
+        stem, dot, ext = name.rpartition(".")
+        if dot and len(ext) <= 10:
+            name = stem[:150 - len(ext) - 1] + "." + ext
+        else:
+            name = name[:150]
+    return name.strip(" .") or ""
 
 
 def work_path_str(username, ticket):

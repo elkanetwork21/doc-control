@@ -285,7 +285,10 @@ function requestEdit(docCode) {
         label: "Alasan revisi",
         type: "textarea",
         required: true,
+        minlength: 5,
+        maxlength: 500,
         placeholder: "Contoh: update prosedur penerimaan barang",
+        hint: "Tulis singkat apa yang akan diubah; alasan ini dibaca Dokumen Control.",
       },
       {
         name: "duration_hours",
@@ -296,6 +299,7 @@ function requestEdit(docCode) {
           value: hours,
           label: hours + " jam",
         })),
+        hint: "Waktu mulai dihitung saat token di-redeem, bukan saat disetujui.",
       },
     ],
     confirm: "Kirim permintaan",
@@ -404,11 +408,25 @@ function cancelCheckout(id) {
 }
 
 /* ---------------------------------------------------------------- redeem */
+const TOKEN_FORMAT = /^DC-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/;
+
+// Rapikan token sambil diketik/ditempel: huruf besar, hanya A-Z/0-9, dan
+// otomatis disisipi strip sesuai format DC-XXXX-XXXX-XXXX.
+function formatToken(raw) {
+  let clean = String(raw || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (clean.startsWith("DC")) clean = clean.slice(2);
+  const groups = [];
+  for (let i = 0; i < clean.length && groups.length < 3; i += 4) {
+    groups.push(clean.slice(i, i + 4));
+  }
+  return "DC-" + groups.join("-");
+}
+
 const tokenField = document.getElementById("tokenInput");
 if (tokenField) {
   tokenField.addEventListener("input", () => {
-    const clean = tokenField.value.toUpperCase().replace(/[^A-Z0-9-]/g, "");
-    if (clean !== tokenField.value) tokenField.value = clean;
+    const formatted = formatToken(tokenField.value);
+    if (formatted !== tokenField.value) tokenField.value = formatted;
   });
 }
 
@@ -418,6 +436,12 @@ document.getElementById("redeemForm").addEventListener("submit", async (event) =
   const token = (input.value || "").trim().toUpperCase();
   if (!token) {
     toast("Isi token dulu.", "err");
+    input.focus();
+    return;
+  }
+  if (!TOKEN_FORMAT.test(token)) {
+    toast("Format token belum lengkap. Contoh: DC-ABCD-EFGH-JKLM.", "err");
+    input.focus();
     return;
   }
   try {
@@ -841,8 +865,34 @@ document.getElementById("sessions").addEventListener("click", (event) => {
 });
 
 /* --------------------------------------------------------------- password */
+function passwordHint(value, confirmValue) {
+  if (!value) return "Belum ada perubahan.";
+  const checks = [
+    value.length >= 8, /[a-z]/.test(value), /[A-Z]/.test(value) || /[0-9]/.test(value),
+  ];
+  const score = checks.filter(Boolean).length;
+  const label = score >= 3 ? "kuat" : score === 2 ? "cukup" : "lemah";
+  if (confirmValue !== undefined && confirmValue && confirmValue !== value) {
+    return "Password belum sama (" + label + ").";
+  }
+  if (value.length < 8) return "Minimal 8 karakter (" + label + ").";
+  return "Kekuatan password: " + label + ".";
+}
+
 const passwordForm = document.getElementById("passwordForm");
 if (passwordForm) {
+  const pwdNewInput = document.getElementById("pwdNew");
+  const pwdConfirmInput = document.getElementById("pwdConfirm");
+  const pwdStatusEl = document.getElementById("pwdStatus");
+  const refreshPasswordHint = () => {
+    if (!pwdStatusEl || !pwdNewInput) return;
+    pwdStatusEl.textContent = passwordHint(
+      pwdNewInput.value,
+      pwdConfirmInput ? pwdConfirmInput.value : undefined);
+  };
+  if (pwdNewInput) pwdNewInput.addEventListener("input", refreshPasswordHint);
+  if (pwdConfirmInput) pwdConfirmInput.addEventListener("input", refreshPasswordHint);
+
   passwordForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const current = document.getElementById("pwdCurrent").value;
@@ -856,7 +906,7 @@ if (passwordForm) {
     };
 
     if (!current || !next || !confirm) { fail("Isi semua kolom password."); return; }
-    if (next.length < 6) { fail("Password baru minimal 6 karakter."); return; }
+    if (next.length < 8) { fail("Password baru minimal 8 karakter."); return; }
     if (next !== confirm) { fail("Ulangi password baru tidak sama."); return; }
     if (next === current) { fail("Password baru harus berbeda dari password lama."); return; }
 

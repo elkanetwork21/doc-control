@@ -171,6 +171,8 @@ def _connect(path):
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=30000")
+    # Timpa isi halaman yang dihapus (mis. token/sesi lama) di file database.
+    conn.execute("PRAGMA secure_delete=ON")
     return conn
 
 
@@ -201,6 +203,13 @@ class Database:
                 pass
             try:
                 conn.execute("ALTER TABLE tokens ADD COLUMN token_plain TEXT")
+            except sqlite3.OperationalError:
+                pass
+            # Token dokumen tidak lagi disimpan mentah (hanya hash). Bersihkan
+            # sisa plaintext dari database versi lama.
+            try:
+                conn.execute(
+                    "UPDATE tokens SET token_plain = NULL WHERE token_plain IS NOT NULL")
             except sqlite3.OperationalError:
                 pass
             # Migrasi DB lama: user punya departemen untuk membatasi dokumen.

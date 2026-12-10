@@ -72,8 +72,12 @@ def main():
     if args.reset_demo:
         seed_module.reset_demo_files(gateway)
 
+    # Mode "POC/demo" yang lama (header X-Actor tanpa login) hanya aktif bila
+    # diminta eksplisit; default produksi selalu butuh login.
+    trust_actor_header = os.environ.get("DOCGW_ALLOW_ACTOR_HEADER") == "1"
     server = create_server(gateway, args.host, args.port,
-                           work_smb_base=args.smb_base or None)
+                           work_smb_base=args.smb_base or None,
+                           trust_actor_header=trust_actor_header)
     host, port = server.server_address
     print(f"Gateway jalan di http://{host}:{port}")
     print(f"Data dir     : {Path(args.data_dir).resolve()}")
@@ -82,8 +86,12 @@ def main():
     for path in missing_roots:
         print(f"PERINGATAN   : folder dari setelan IT tidak ditemukan: {path}")
     print(f"Work area SMB: {args.smb_base or '(belum diatur, lihat --smb-base)'}")
-    print("Actor demo   : budi (USER), sari (USER), dewi (DOC_CONTROL), it (ADMIN)")
-    print("Autentikasi  : header X-Actor (POC). Produksi: sesi DSM/LDAP.")
+    print("Akun demo    : budi / sari (USER), dewi (DOC_CONTROL), it (ADMIN)")
+    if trust_actor_header:
+        print("PERINGATAN   : DOCGW_ALLOW_ACTOR_HEADER=1 — header X-Actor dipercaya "
+              "tanpa login. Hanya untuk demo, JANGAN dipakai di produksi.")
+    else:
+        print("Autentikasi  : login username+password (sesi Bearer), throttle aktif.")
 
     worker = None
     if not args.no_worker:
