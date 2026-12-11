@@ -1573,6 +1573,16 @@
 .notif-body span{font-size:12px;color:#475569;line-height:1.45}
 .notif-body small{font-size:10.5px;color:#94a3b8}
 .notif-empty{padding:18px 12px;text-align:center;font-size:12px;color:#94a3b8}
+.notif-foot{padding:9px 12px;border-top:1px solid #e2e8f0;background:#f8fafc;text-align:center}
+.notif-foot a{font-size:12px;font-weight:600;color:#2563eb}
+.notif-page-list{display:flex;flex-direction:column}
+.notif-page-item{align-items:flex-start;border:0;border-bottom:1px solid #f1f5f9;padding:4px 2px}
+.notif-page-item:last-child{border-bottom:0}
+.notif-main{display:flex;flex:1;gap:9px;min-width:0;padding:9px 10px;border:0;border-radius:8px;background:transparent;text-align:left;cursor:pointer;font:inherit;color:inherit}
+.notif-main:hover{background:#f8fafc}
+.notif-mark{flex:none;margin-top:6px}
+.notif-page-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:10px}
+.sidebar-link .notif-badge{margin-left:auto}
 @media (max-width:640px){.notif-btn{font-size:0;padding:6px 8px}.notif-btn .notif-badge{font-size:10px;margin-left:0}}
 
 /* --- Tema terang/gelap --- */
@@ -1672,6 +1682,10 @@ html[data-theme="dark"] .notif-body span{color:#cbd5e1}
 html[data-theme="dark"] .notif-body small,html[data-theme="dark"] .notif-empty{color:#64748b}
 html[data-theme="dark"] .notif-item .notif-dot{background:#475569}
 html[data-theme="dark"] .notif-item.unread .notif-dot{background:#60a5fa}
+html[data-theme="dark"] .notif-foot{background:#0f172a;border-color:#263449}
+html[data-theme="dark"] .notif-foot a{color:#7dd3fc}
+html[data-theme="dark"] .notif-page-item{background:transparent;border-color:#1e293b}
+html[data-theme="dark"] .notif-main:hover{background:#162134}
 
 /* dialog, pratinjau, pemilih folder */
 html[data-theme="dark"] dialog,html[data-theme="dark"] .folder-picker,html[data-theme="dark"] .preview-dialog{background:#111a2b;color:#e2e8f0}

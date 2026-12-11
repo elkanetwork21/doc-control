@@ -443,7 +443,10 @@ class Api:
     @route("GET", r"^/api/notifications$")
     def notifications(self, actor, body, params):
         limit = (params.get("limit") or ["30"])[0]
-        return self.gateway.list_notifications(actor, limit)
+        offset = (params.get("offset") or ["0"])[0]
+        status = (params.get("status") or [""])[0]
+        q = (params.get("q") or [""])[0]
+        return self.gateway.list_notifications(actor, limit, offset, status, q)
 
     @route("POST", r"^/api/notifications/read$")
     def notifications_read(self, actor, body, params):

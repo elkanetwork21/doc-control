@@ -786,32 +786,129 @@ function openPreviewFromFile(file) {
 /* ------------------------------------------------------------ notifikasi */
 const NotifState = { items: [], unread: 0, loading: false };
 
-function renderNotifications() {
-  const badge = $("notifBadge");
-  const list = $("notifList");
-  if (badge) {
-    badge.textContent = NotifState.unread > 99 ? "99+" : String(NotifState.unread);
-    badge.classList.toggle("hide", NotifState.unread <= 0);
+const NotifPageState = { items: [], total: 0, status: "", q: "", loading: false, loaded: false };
+const NOTIF_PAGE_LIMIT = 30;
+
+function renderNotifBadge() {
+  const text = NotifState.unread > 99 ? "99+" : String(NotifState.unread);
+  ["notifBadge", "notifMenuBadge"].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle("hide", NotifState.unread <= 0);
+  });
+  const count = $("notifPageUnreadCount");
+  if (count) count.textContent = NotifState.unread ? String(NotifState.unread) : "";
+}
+
+function notifItemHtml(item, full) {
+  const unread = !item.read_at;
+  const cls = "notif-item" + (unread ? " unread" : "");
+  const inner = '<span class="notif-dot"></span>' +
+    '<span class="notif-body">' +
+    "<strong>" + esc(item.title) + "</strong>" +
+    "<span>" + esc(item.body) + "</span>" +
+    "<small>" + esc(fmtDate(item.created_at)) + " \u00b7 " + (unread ? "Belum dibaca" : "Sudah dibaca") + "</small>" +
+    "</span>";
+  const attrs = 'data-notif-id="' + item.id + '" data-notif-link="' + esc(item.link || "") + '"';
+  if (!full) {
+    return '<button type="button" class="' + cls + '" ' + attrs + ">" + inner + "</button>";
   }
+  const action = unread
+    ? '<button type="button" class="btn ghost sm notif-mark" data-notif-mark="' + item.id + '">Tandai dibaca</button>' : "";
+  return '<div class="' + cls + ' notif-page-item">' +
+    '<button type="button" class="notif-main" ' + attrs + ">" + inner + "</button>" + action + "</div>";
+}
+
+function renderNotifPage() {
+  renderNotifBadge();
+  const list = $("notifPageList");
+  if (!list) return;
+  const moreBtn = $("notifPageMore");
+  const meta = $("notifPageMeta");
+  if (NotifPageState.loading && !NotifPageState.items.length) {
+    list.innerHTML = '<div class="notif-empty">Memuat notifikasi\u2026</div>';
+  } else if (!NotifPageState.items.length) {
+    const empty = (NotifPageState.q || NotifPageState.status)
+      ? "Tidak ada notifikasi yang cocok. Coba ubah filter atau kata kunci."
+      : "Belum ada notifikasi.";
+    list.innerHTML = '<div class="notif-empty">' + esc(empty) + "</div>";
+  } else {
+    list.innerHTML = NotifPageState.items.map((item) => notifItemHtml(item, true)).join("");
+  }
+  const shown = NotifPageState.items.length;
+  if (meta) meta.textContent = NotifPageState.loaded ? "Menampilkan " + shown + " dari " + NotifPageState.total + " notifikasi" : "";
+  if (moreBtn) {
+    moreBtn.hidden = !(shown < NotifPageState.total);
+    moreBtn.disabled = NotifPageState.loading;
+    moreBtn.textContent = (NotifPageState.loading && shown) ? "Memuat\u2026" : "Muat lebih banyak";
+  }
+}
+
+async function loadNotifPage(reset) {
+  const list = $("notifPageList");
+  if (!list || NotifPageState.loading) return;
+  if (reset) { NotifPageState.items = []; NotifPageState.total = 0; }
+  const offset = reset ? 0 : NotifPageState.items.length;
+  NotifPageState.loading = true;
+  renderNotifPage();
+  const params = new URLSearchParams({ limit: String(NOTIF_PAGE_LIMIT), offset: String(offset) });
+  if (NotifPageState.status) params.set("status", NotifPageState.status);
+  if (NotifPageState.q) params.set("q", NotifPageState.q);
+  try {
+    const data = await api("api/notifications?" + params.toString());
+    const incoming = data.notifications || [];
+    if (reset) {
+      NotifPageState.items = incoming;
+    } else {
+      const seen = new Set(NotifPageState.items.map((item) => item.id));
+      incoming.forEach((item) => { if (!seen.has(item.id)) NotifPageState.items.push(item); });
+    }
+    NotifPageState.total = typeof data.total === "number" ? data.total : NotifPageState.items.length;
+    NotifState.unread = data.unread || 0;
+    NotifPageState.loaded = true;
+  } catch (err) {
+    if (err.status !== 401) toast("Gagal memuat notifikasi: " + err.message, "err");
+  } finally {
+    NotifPageState.loading = false;
+    renderNotifPage();
+  }
+}
+
+function syncNotifAfterRead(ids) {
+  const now = new Date().toISOString();
+  const all = ids === null;
+  const isTarget = (id) => all || ids.indexOf(Number(id)) !== -1;
+  NotifState.items.forEach((item) => { if (isTarget(item.id) && !item.read_at) item.read_at = now; });
+  if (NotifPageState.status === "unread") {
+    const before = NotifPageState.items.length;
+    NotifPageState.items = all ? [] : NotifPageState.items.filter((item) => !isTarget(item.id));
+    if (all) {
+      NotifPageState.total = 0;
+    } else {
+      NotifPageState.total = Math.max(0, NotifPageState.total - (before - NotifPageState.items.length));
+    }
+  } else {
+    NotifPageState.items.forEach((item) => { if (isTarget(item.id) && !item.read_at) item.read_at = now; });
+    if (all && NotifPageState.status === "read") NotifPageState.total = NotifPageState.items.length;
+  }
+  renderNotifications();
+  renderNotifPage();
+}
+
+function renderNotifications() {
+  renderNotifBadge();
+  const list = $("notifList");
   if (!list) return;
   if (NotifState.loading) {
-    list.innerHTML = '<div class="notif-empty">Memuat notifikasi…</div>';
+    list.innerHTML = '<div class="notif-empty">Memuat notifikasi\u2026</div>';
     return;
   }
   if (!NotifState.items.length) {
     list.innerHTML = '<div class="notif-empty">Belum ada notifikasi.</div>';
     return;
   }
-  list.innerHTML = NotifState.items.map((item) => `
-    <button type="button" class="notif-item${item.read_at ? "" : " unread"}"
-            data-notif-id="${item.id}" data-notif-link="${esc(item.link || "")}">
-      <span class="notif-dot"></span>
-      <span class="notif-body">
-        <strong>${esc(item.title)}</strong>
-        <span>${esc(item.body)}</span>
-        <small>${esc(fmtDate(item.created_at))}</small>
-      </span>
-    </button>`).join("");
+  list.innerHTML = NotifState.items.map((item) => notifItemHtml(item, false)).join("");
 }
 
 async function loadNotifications(quiet) {
@@ -847,12 +944,13 @@ async function markNotificationRead(id) {
   } catch (err) {
     return;
   }
-  const item = NotifState.items.find((row) => row.id === id);
-  if (item && !item.read_at) {
-    item.read_at = new Date().toISOString();
-    NotifState.unread = Math.max(0, NotifState.unread - 1);
-    renderNotifications();
-  }
+  const num = Number(id);
+  const popupItem = NotifState.items.find((row) => row.id === num);
+  const pageItem = NotifPageState.items.find((row) => row.id === num);
+  const wasUnread = Boolean((popupItem && !popupItem.read_at) || (pageItem && !pageItem.read_at));
+  if (wasUnread) NotifState.unread = Math.max(0, NotifState.unread - 1);
+  syncNotifAfterRead([num]);
+  if (wasUnread && NotifPageState.status === "read" && NotifPageState.loaded) loadNotifPage(true);
 }
 
 function openNotification(target) {
@@ -873,8 +971,8 @@ async function markAllNotificationsRead() {
   try {
     const data = await api("api/notifications/read", { method: "POST", body: {} });
     NotifState.unread = data.unread || 0;
-    NotifState.items.forEach((item) => { item.read_at = item.read_at || new Date().toISOString(); });
-    renderNotifications();
+    syncNotifAfterRead(null);
+    if (NotifPageState.loaded) loadNotifPage(true);
   } catch (err) {
     toast(err.message || "Gagal menandai notifikasi.", "err");
   }
@@ -903,6 +1001,72 @@ function initNotifications() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") setNotifOpen(false);
   });
+
+  // Halaman notifikasi penuh (bila ada di halaman ini).
+  const pageList = $("notifPageList");
+  if (pageList) {
+    const openPage = () => { loadNotifPage(true); };
+    const seeAll = $("notifSeeAll");
+    if (seeAll) seeAll.addEventListener("click", () => {
+      setNotifOpen(false);
+      if (App.showView) App.showView("notifikasi");
+    });
+    const pageReadAll = $("notifPageReadAll");
+    if (pageReadAll) pageReadAll.addEventListener("click", () => { markAllNotificationsRead(); });
+    const filters = $("notifPageFilters");
+    if (filters) filters.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-filter]");
+      if (!btn || btn === filters) return;
+      filters.querySelectorAll("[data-filter]").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("is-on", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      NotifPageState.status = btn.getAttribute("data-filter") || "";
+      loadNotifPage(true);
+    });
+    const search = $("notifPageSearch");
+    if (search) {
+      let timer = null;
+      search.addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          NotifPageState.q = search.value.trim();
+          loadNotifPage(true);
+        }, 300);
+      });
+    }
+    const more = $("notifPageMore");
+    if (more) more.addEventListener("click", () => { loadNotifPage(false); });
+    pageList.addEventListener("click", (event) => {
+      const mark = event.target.closest("[data-notif-mark]");
+      if (mark) {
+        event.preventDefault();
+        event.stopPropagation();
+        markNotificationRead(Number(mark.getAttribute("data-notif-mark")));
+        return;
+      }
+      const target = event.target.closest("[data-notif-id]");
+      if (target) openNotification(target);
+    });
+    if (App.showView && !App.showView._notifWrapped) {
+      const original = App.showView;
+      const wrapped = (view) => {
+        original(view);
+        if (view === "notifikasi") openPage();
+      };
+      wrapped._notifWrapped = true;
+      App.showView = wrapped;
+    }
+    window.addEventListener("hashchange", () => {
+      if ((location.hash || "").replace(/^#/, "") === "notifikasi") openPage();
+    });
+    document.querySelectorAll('.sidebar-link[data-view="notifikasi"]').forEach((a) => {
+      a.addEventListener("click", () => { openPage(); });
+    });
+    if ((location.hash || "").replace(/^#/, "") === "notifikasi") openPage();
+  }
+
   loadNotifications(true);
   setInterval(() => { if (!document.hidden) loadNotifications(true); }, 20000);
 }

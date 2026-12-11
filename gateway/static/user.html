@@ -12,7 +12,7 @@
     document.write('<base href="' + base + '">');
   })();
 </script>
-<link rel="stylesheet" href="assets/app.css?v=30">
+<link rel="stylesheet" href="assets/app.css?v=31">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#2563eb">
 <script src="assets/theme.js?v=27"></script>
@@ -43,6 +43,7 @@
         <button class="btn ghost sm" type="button" id="notifReadAll">Tandai dibaca</button>
       </div>
       <div class="notif-list" id="notifList"></div>
+      <div class="notif-foot"><a href="#notifikasi" id="notifSeeAll">Lihat semua notifikasi</a></div>
     </div>
   </div>
   <div class="flex items-center gap-1.5">
@@ -85,6 +86,13 @@
           <path d="M12 7v5l3 2"></path>
         </svg>
         Riwayat
+      </a>
+      <a href="#notifikasi" data-view="notifikasi" class="sidebar-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6"></path>
+          <path d="M10 20a2 2 0 0 0 4 0"></path>
+        </svg>
+        Notifikasi <span class="notif-badge hide" id="notifMenuBadge">0</span>
       </a>
       <a href="#akun" data-view="akun" class="sidebar-link">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -247,6 +255,29 @@
       <div id="requestHistory"></div>
     </section>
 
+    <section class="card" data-view="notifikasi">
+      <div class="card-head">
+        <h2>Notifikasi</h2>
+        <span class="hint" id="notifPageHint">semua notifikasi untuk Anda</span>
+        <span class="spacer"></span>
+        <button class="btn ghost sm" type="button" id="notifPageReadAll">Tandai semua dibaca</button>
+      </div>
+      <div class="toolbar mb-3">
+        <div class="seg" id="notifPageFilters">
+          <button type="button" data-filter="" class="is-on" aria-pressed="true">Semua</button>
+          <button type="button" data-filter="unread" aria-pressed="false">Belum dibaca <span id="notifPageUnreadCount"></span></button>
+          <button type="button" data-filter="read" aria-pressed="false">Sudah dibaca</button>
+        </div>
+        <span class="spacer"></span>
+        <input id="notifPageSearch" type="search" placeholder="Cari judul / isi notifikasi\u2026" aria-label="Cari notifikasi">
+      </div>
+      <div id="notifPageList" class="notif-page-list"></div>
+      <div class="notif-page-foot">
+        <span class="hint" id="notifPageMeta"></span>
+        <button class="btn sm" type="button" id="notifPageMore" hidden>Muat lebih banyak</button>
+      </div>
+    </section>
+
     <div class="grid-2" data-view="akun">
       <section class="card">
         <div class="card-head">
@@ -304,7 +335,7 @@
 
 <script src="assets/vendor/mammoth.browser.min.js?v=27"></script>
 <script src="assets/vendor/xlsx.full.min.js?v=27"></script>
-<script src="assets/app.js?v=30"></script>
+<script src="assets/app.js?v=31"></script>
 <script src="assets/pwa-install.js?v=27"></script>
 <script src="assets/user.js?v=30"></script>
 </body>

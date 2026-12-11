@@ -810,12 +810,35 @@ class Gateway:
                 " VALUES (?, ?, ?, ?, ?)",
                 (username, title, body, link, now))
 
-    def list_notifications(self, actor_name, limit=30):
+    def list_notifications(self, actor_name, limit=30, offset=0, status="", q=""):
         actor = self._actor(actor_name)
-        limit = max(1, min(int(limit or 30), 100))
+        try:
+            limit = max(1, min(int(limit or 30), 200))
+        except (TypeError, ValueError):
+            limit = 30
+        try:
+            offset = max(0, int(offset or 0))
+        except (TypeError, ValueError):
+            offset = 0
+        where = ["username = ?"]
+        params = [actor["username"]]
+        status = (status or "").strip().lower()
+        if status == "unread":
+            where.append("read_at IS NULL")
+        elif status == "read":
+            where.append("read_at IS NOT NULL")
+        q = (q or "").strip()
+        if q:
+            # % dan _ di kata kunci dianggap teks biasa, bukan wildcard LIKE.
+            like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            where.append("(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')")
+            params.extend([like, like])
+        clause = " AND ".join(where)
         rows = self.db.conn().execute(
-            "SELECT * FROM notifications WHERE username = ?"
-            " ORDER BY id DESC LIMIT ?", (actor["username"], limit)).fetchall()
+            f"SELECT * FROM notifications WHERE {clause}"
+            " ORDER BY id DESC LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
+        total = self.db.conn().execute(
+            f"SELECT COUNT(*) FROM notifications WHERE {clause}", params).fetchone()[0]
         unread = self.db.conn().execute(
             "SELECT COUNT(*) FROM notifications"
             " WHERE username = ? AND read_at IS NULL",
@@ -830,6 +853,9 @@ class Gateway:
                 "created_at": row["created_at"],
             } for row in rows],
             "unread": unread,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
         }
 
     def mark_notifications_read(self, actor_name, ids=None):
