@@ -512,6 +512,17 @@ class Api:
         include = (params.get("include_inactive") or ["0"])[0] == "1"
         return {"document_types": self.gateway.list_document_types(actor, include)}
 
+    @route("GET", r"^/api/document-types/template$")
+    def document_type_template(self, actor, body, params):
+        result = self.gateway.document_type_template_csv(actor)
+        return DownloadResponse(result["filename"], result["data"],
+                                "text/csv; charset=utf-8")
+
+    @route("POST", r"^/api/document-types/import$")
+    def import_document_types(self, actor, body, params):
+        return self.gateway.import_document_types(
+            actor, (body or {}).get("content_base64"))
+
     @route("POST", r"^/api/document-types$")
     def create_document_type(self, actor, body, params):
         return self.gateway.create_document_type(

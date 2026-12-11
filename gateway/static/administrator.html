@@ -510,8 +510,16 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
         <h2>Tipe dokumen</h2>
         <span class="hint" id="typeCount"></span>
         <span class="spacer"></span>
+        <button class="btn sm" type="button" id="typeTemplateBtn">Unduh template CSV</button>
+        <button class="btn sm" type="button" id="typeImportBtn">Impor tipe</button>
+        <input type="file" id="typeImportFile" accept=".csv,text/csv" hidden>
         <button class="btn primary sm" type="button" id="addTypeBtn">Tambah tipe</button>
       </div>
+      <p class="hint" style="padding:0 1rem .75rem">
+        Impor memakai file CSV hasil template. Baris contoh (<code>CONTOH.TIPE</code>)
+        dilewati otomatis, dan kode yang sudah ada tidak ditimpa.
+        <span id="typeImportStatus"></span>
+      </p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Kode</th><th>Nama</th><th>Deskripsi</th><th>Status</th><th class="right">Aksi</th></tr></thead>
@@ -601,6 +609,6 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
 <script src="assets/vendor/xlsx.full.min.js?v=27"></script>
 <script src="assets/app.js?v=27"></script>
 <script src="assets/pwa-install.js?v=27"></script>
-<script src="assets/administrator.js?v=27"></script>
+<script src="assets/administrator.js?v=28"></script>
 </body>
 </html>

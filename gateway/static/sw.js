@@ -17,7 +17,7 @@ const SHELL = [
   './assets/setup.js?v=27',
   './assets/user.js?v=27',
   './assets/doc-control.js?v=27',
-  './assets/administrator.js?v=27',
+  './assets/administrator.js?v=28',
   './manifest.json',
   './icon-192.png',
   './icon-512.png'

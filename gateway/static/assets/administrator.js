@@ -1195,6 +1195,57 @@ if (addTypeBtn) {
   });
 }
 
+const typeTemplateBtn = document.getElementById("typeTemplateBtn");
+if (typeTemplateBtn) {
+  typeTemplateBtn.addEventListener("click", async () => {
+    try {
+      const name = await downloadFromApi("api/document-types/template", "template-tipe-dokumen.csv");
+      toast("Template diunduh: " + name, "ok");
+    } catch (err) {
+      toast(err.message || "Gagal mengunduh template.", "err");
+    }
+  });
+}
+
+const typeImportBtn = document.getElementById("typeImportBtn");
+const typeImportFile = document.getElementById("typeImportFile");
+if (typeImportBtn && typeImportFile) {
+  typeImportBtn.addEventListener("click", () => {
+    typeImportFile.value = "";
+    typeImportFile.click();
+  });
+  typeImportFile.addEventListener("change", async () => {
+    const file = typeImportFile.files && typeImportFile.files[0];
+    if (!file) return;
+    const status = document.getElementById("typeImportStatus");
+    typeImportBtn.disabled = true;
+    if (status) status.textContent = "Mengimpor " + file.name + "…";
+    try {
+      const content = await readFileBase64(file);
+      const result = await api("api/document-types/import", {
+        method: "POST",
+        body: { content_base64: content },
+      });
+      const summary = `${result.created.length} dibuat, ${result.skipped.length} dilewati, ` +
+        `${result.errors.length} gagal`;
+      if (status) status.textContent = "Impor selesai: " + summary + ".";
+      toast("Impor tipe dokumen: " + summary + ".", result.errors.length ? "err" : "ok");
+      if (result.created.length) await load();
+      if (result.errors.length) {
+        const detail = result.errors.slice(0, 3).map((item) =>
+          `baris ${item.row}${item.code ? " (" + item.code + ")" : ""}: ${item.message}`).join("; ");
+        toast("Gagal: " + detail, "err");
+      }
+    } catch (err) {
+      if (status) status.textContent = "Gagal impor: " + (err.message || err);
+      toast(err.message || "Gagal impor tipe dokumen.", "err");
+    } finally {
+      typeImportBtn.disabled = false;
+      typeImportFile.value = "";
+    }
+  });
+}
+
 document.getElementById("typeRows").addEventListener("click", async (event) => {
   const editBtn = event.target.closest("[data-edit-type]");
   const delBtn = event.target.closest("[data-del-type]");
