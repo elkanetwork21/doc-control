@@ -25,7 +25,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     token       TEXT PRIMARY KEY,
     username    TEXT NOT NULL REFERENCES users(username),
     created_at  TEXT NOT NULL,
-    expires_at  TEXT NOT NULL
+    expires_at  TEXT NOT NULL,
+    -- Info perangkat untuk monitoring sesi di halaman IT.
+    ip           TEXT NOT NULL DEFAULT '',
+    user_agent   TEXT NOT NULL DEFAULT '',
+    last_seen_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions(username);
 
@@ -228,6 +232,19 @@ class Database:
                 conn.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
             except sqlite3.OperationalError:
                 pass
+            # Migrasi DB lama: info perangkat pada sesi login.
+            for column, ddl in (
+                    ("ip", "TEXT NOT NULL DEFAULT ''"),
+                    ("user_agent", "TEXT NOT NULL DEFAULT ''"),
+                    ("last_seen_at", "TEXT NOT NULL DEFAULT ''")):
+                try:
+                    conn.execute(f"ALTER TABLE sessions ADD COLUMN {column} {ddl}")
+                except sqlite3.OperationalError:
+                    pass
+            # Sesi lama belum punya last_seen_at; samakan dengan waktu login.
+            conn.execute(
+                "UPDATE sessions SET last_seen_at = created_at"
+                " WHERE last_seen_at IS NULL OR last_seen_at = ''")
             try:
                 conn.execute("ALTER TABLE tokens ADD COLUMN token_plain TEXT")
             except sqlite3.OperationalError:
@@ -311,7 +328,10 @@ class Database:
                 token TEXT PRIMARY KEY,
                 username TEXT NOT NULL REFERENCES users(username),
                 created_at TEXT NOT NULL,
-                expires_at TEXT NOT NULL
+                expires_at TEXT NOT NULL,
+                ip TEXT NOT NULL DEFAULT '',
+                user_agent TEXT NOT NULL DEFAULT '',
+                last_seen_at TEXT NOT NULL DEFAULT ''
             )""")
             conn.execute("CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions(username)")
             conn.commit()

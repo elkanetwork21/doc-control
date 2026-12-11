@@ -166,6 +166,37 @@ class SecurityCase(unittest.TestCase):
         new_token = self.login()
         self.assertNotEqual(new_token, token)
 
+    def test_monitoring_sesi_dan_cabut_dari_halaman_it(self):
+        budi = self.login()
+        admin = self.login("it", "password123")
+
+        status, _, payload = self.request("GET", "/api/sessions", token=admin)
+        self.assertEqual(status, 200, payload)
+        sessions = {row["username"]: row for row in payload["sessions"]}
+        self.assertIn("budi", sessions)
+        self.assertIn("it", sessions)
+        self.assertEqual(sessions["budi"]["ip"], "127.0.0.1")
+        self.assertTrue(sessions["budi"]["device"])
+        self.assertTrue(sessions["budi"]["created_at"])
+        self.assertTrue(sessions["budi"]["last_seen_at"])
+        self.assertNotIn("token", sessions["budi"])
+
+        # Endpoint monitoring hanya untuk ADMIN.
+        status, _, _ = self.request("GET", "/api/sessions", token=budi)
+        self.assertEqual(status, 403)
+
+        status, _, payload = self.request(
+            "POST", "/api/users/budi/sessions/revoke", token=admin, body={})
+        self.assertEqual(status, 200, payload)
+        status, _, _ = self.request("GET", "/api/me", token=budi)
+        self.assertEqual(status, 401)
+        status, _, payload = self.request(
+            "POST", "/api/users/budi/sessions/revoke", token=admin, body={})
+        self.assertEqual(status, 404, payload)
+
+        # Sesi dicabut: pengguna bisa login lagi dari perangkat itu.
+        self.login("budi")
+
     def test_sesi_kedaluwarsa_tidak_menghalangi_login(self):
         token = self.login()
         conn = self.db()

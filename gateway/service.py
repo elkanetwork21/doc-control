@@ -36,6 +36,8 @@ MIN_PASSWORD_LEN = 8
 MAX_PASSWORD_LEN = 256
 # Sesi login: token acak disimpan sebagai hash, masa berlaku bisa diatur IT.
 SESSION_HOURS = max(1.0, float(os.environ.get("DOCGW_SESSION_HOURS", "12")))
+# last_seen_at cukup diperbarui sekali per menit, bukan di setiap request.
+SESSION_TOUCH_SECONDS = 60
 # Batas percobaan login (per akun+IP dan per IP) untuk menahan brute force.
 LOGIN_MAX_FAILURES = 5
 LOGIN_IP_MAX_FAILURES = 20
@@ -72,6 +74,41 @@ BROWSE_MAX_ENTRIES = 300
 SMB_PATH_RE = re.compile(
     r'^(\\\\[^\\\s]+\\[^\\\s]+(\\[^\\/:*?"<>|]+)*'
     r'|[A-Za-z]:(\\[^\\/:*?"<>|]+)*)$')
+
+
+def device_label(user_agent):
+    """Ringkasan perangkat dari User-Agent untuk monitoring sesi IT."""
+    ua = str(user_agent or "").strip()
+    if not ua:
+        return "Tidak dikenal"
+    low = ua.lower()
+    if "edg/" in low or "edge/" in low:
+        browser = "Edge"
+    elif "opr/" in low or "opera" in low:
+        browser = "Opera"
+    elif "firefox/" in low:
+        browser = "Firefox"
+    elif "chrome/" in low or "crios/" in low:
+        browser = "Chrome"
+    elif "safari/" in low and "version/" in low:
+        browser = "Safari"
+    elif "python" in low or "curl/" in low or "wget/" in low:
+        browser = "Klien API"
+    else:
+        browser = "Browser"
+    if "windows" in low:
+        system = "Windows"
+    elif "android" in low:
+        system = "Android"
+    elif "iphone" in low or "ipad" in low or "ios" in low:
+        system = "iOS"
+    elif "mac os" in low or "macintosh" in low:
+        system = "macOS"
+    elif "linux" in low:
+        system = "Linux"
+    else:
+        system = ""
+    return f"{browser} · {system}" if system else browser
 
 
 def _person_label(name, department):
@@ -2286,10 +2323,12 @@ class Gateway:
             return None
         key = session_key(token)
         row = self.db.conn().execute(
-            "SELECT username, expires_at FROM sessions WHERE token = ?", (key,)).fetchone()
+            "SELECT username, expires_at, last_seen_at FROM sessions"
+            " WHERE token = ?", (key,)).fetchone()
         if row is None:
             return None
-        if row["expires_at"] < clock.iso(self.now()):
+        now = self.now()
+        if row["expires_at"] < clock.iso(now):
             try:
                 self.db.conn().execute("DELETE FROM sessions WHERE token = ?", (key,))
                 self.db.conn().commit()
@@ -2302,6 +2341,16 @@ class Gateway:
             (row["username"],)).fetchone()
         if user is None or not user["active"]:
             return None
+        # Catat aktivitas terakhir untuk halaman monitoring IT (hemat: 1/menit).
+        cutoff = clock.iso(clock.plus_hours(now, -SESSION_TOUCH_SECONDS / 3600.0))
+        if not (row["last_seen_at"] or "") or row["last_seen_at"] < cutoff:
+            try:
+                self.db.conn().execute(
+                    "UPDATE sessions SET last_seen_at = ? WHERE token = ?",
+                    (clock.iso(now), key))
+                self.db.conn().commit()
+            except Exception:
+                pass
         return row["username"]
 
     def _login_keys(self, ip, username):
@@ -2309,7 +2358,7 @@ class Gateway:
         return [(f"user:{ip}:{(username or '').strip().lower()}", LOGIN_MAX_FAILURES),
                 (f"ip:{ip}", LOGIN_IP_MAX_FAILURES)]
 
-    def _new_session(self, username, source="LOCAL", ip=None):
+    def _new_session(self, username, source="LOCAL", ip=None, user_agent=None):
         """Buat satu-satunya sesi aktif akun (login satu perangkat).
 
         Pengecekan dilakukan di dalam BEGIN IMMEDIATE, jadi dua login yang
@@ -2335,8 +2384,11 @@ class Gateway:
                         "sebelum login di perangkat ini.",
                         extra={"expires_at": active["expires_at"]})
                 conn.execute(
-                    "INSERT INTO sessions (token, username, created_at, expires_at)"
-                    " VALUES (?,?,?,?)", (key, username, now, expires))
+                    "INSERT INTO sessions (token, username, created_at, expires_at,"
+                    " ip, user_agent, last_seen_at) VALUES (?,?,?,?,?,?,?)",
+                    (key, username, now, expires,
+                     (ip or "").strip()[:64],
+                     (user_agent or "").strip()[:300], now))
                 self._audit(conn, username, "auth.login", "session", key[:12],
                             {"source": source})
         except ApiError as exc:
@@ -2348,7 +2400,7 @@ class Gateway:
         return {"token": token, "expires_at": expires,
                 "user": self._user_payload(username)}
 
-    def login(self, username, password, ip=None):
+    def login(self, username, password, ip=None, user_agent=None):
         username = (username or "").strip()
         if not username or password is None:
             raise ApiError(400, "invalid_input", "Username dan password wajib diisi.")
@@ -2386,7 +2438,49 @@ class Gateway:
                 "UPDATE users SET password_hash = ? WHERE username = ?",
                 (_hash_password(password), username))
             self.db.conn().commit()
-        return self._new_session(username, ip=ip)
+        return self._new_session(username, ip=ip, user_agent=user_agent)
+
+    def list_sessions(self, actor_name):
+        """Daftar sesi login yang masih aktif, khusus ADMIN (halaman IT)."""
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        rows = self.db.conn().execute(
+            "SELECT s.username, s.created_at, s.expires_at, s.last_seen_at,"
+            " s.ip, s.user_agent, u.display_name, u.role, u.department"
+            " FROM sessions s LEFT JOIN users u ON u.username = s.username"
+            " WHERE s.expires_at >= ? ORDER BY s.created_at DESC",
+            (clock.iso(self.now()),)).fetchall()
+        return [{
+            "username": row["username"],
+            "display_name": row["display_name"] or "",
+            "role": row["role"] or "",
+            "department": row["department"] or "",
+            "ip": row["ip"] or "",
+            "user_agent": row["user_agent"] or "",
+            "device": device_label(row["user_agent"]),
+            "created_at": row["created_at"],
+            "last_seen_at": row["last_seen_at"] or row["created_at"],
+            "expires_at": row["expires_at"],
+        } for row in rows]
+
+    def revoke_session(self, actor_name, username):
+        """Cabut sesi login satu akun dari halaman IT."""
+        actor = self._actor(actor_name)
+        self._need(actor, "ADMIN")
+        username = (username or "").strip()
+        if not username:
+            raise ApiError(400, "invalid_input", "Username wajib diisi.")
+        row = self.db.conn().execute(
+            "SELECT 1 FROM sessions WHERE username = ? AND expires_at >= ?",
+            (username, clock.iso(self.now()))).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found",
+                           f"Tidak ada sesi aktif untuk {username}.")
+        self.db.conn().execute("DELETE FROM sessions WHERE username = ?", (username,))
+        self.db.conn().commit()
+        self._audit(self.db.conn(), actor["username"], "auth.session_revoked",
+                    "session", username, {"target": username})
+        return {"username": username, "revoked": True}
 
     def logout(self, token):
         if token:

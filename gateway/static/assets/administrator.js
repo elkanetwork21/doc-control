@@ -11,6 +11,7 @@ const A = {
   audit: [],
   types: [],
   departments: [],
+  sessions: [],
   dbTables: [],
   health: { ok: null, latency: null, at: null, error: null },
   settings: null,
@@ -41,6 +42,7 @@ async function load(quiet) {
       checkHealth(),
       api("api/config").catch(() => null),
       api("api/settings").catch(() => null),
+      api("api/sessions"),
     ]);
     A.users = results[0].users || [];
     A.docs = results[1].documents || [];
@@ -57,6 +59,7 @@ async function load(quiet) {
     if (results[11] && typeof results[11] === "object") {
       A.settings = results[11];
     }
+    A.sessions = results[12].sessions || [];
     render();
     populateDbTables();
     loadDbTable();
@@ -94,6 +97,7 @@ function render() {
   renderRoots();
   renderEmail();
   renderUsers();
+  renderSessions();
   renderDocs();
   renderTypes();
   renderDepartments();
@@ -646,6 +650,34 @@ function renderUsers() {
     </tr>`).join("") || '<tr><td colspan="7"><div class="empty">Belum ada pengguna.</div></td></tr>';
 }
 
+function renderSessions() {
+  const count = document.getElementById("sessionCount");
+  if (count) count.textContent = `${A.sessions.length} sesi aktif`;
+  const rows = document.getElementById("sessionRows");
+  if (!rows) return;
+  rows.innerHTML = A.sessions.map((session) => {
+    const self = session.username === App.actor;
+    const name = session.display_name
+      ? `${esc(session.display_name)}<div class="mono muted small">${esc(session.username)}</div>`
+      : `<span class="mono">${esc(session.username)}</span>`;
+    return `
+    <tr>
+      <td>${name}${self ? ' <span class="badge s-CHECKED_IN"><i></i>Anda</span>' : ""}</td>
+      <td>${roleTag(session.role)}</td>
+      <td title="${esc(session.user_agent || "")}">${esc(session.device || "Tidak dikenal")}</td>
+      <td class="mono">${esc(session.ip || "—")}</td>
+      <td>${esc(fmtDate(session.created_at))}</td>
+      <td>${esc(fmtDate(session.last_seen_at))}</td>
+      <td>${esc(fmtDate(session.expires_at))}
+        <span class="muted small">(${esc(fmtRemaining(remainingMs(session.expires_at)))})</span></td>
+      <td class="right">
+        <button class="btn danger sm" type="button" data-revoke-session="${esc(session.username)}">Cabut</button>
+      </td>
+    </tr>`;
+  }).join("") ||
+    '<tr><td colspan="8"><div class="empty">Tidak ada sesi login aktif.</div></td></tr>';
+}
+
 function departmentUsage(code) {
   const users = A.users.filter((u) => u.department === code).length;
   const docs = A.docs.filter((d) => d.department === code).length;
@@ -1141,6 +1173,39 @@ if (docRowsEl) {
       "api/documents/" + encodeURIComponent(code) + "/preview",
       previewBtn.getAttribute("data-preview-label") || code);
   });
+}
+
+const sessionRowsEl = document.getElementById("sessionRows");
+if (sessionRowsEl) {
+  sessionRowsEl.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-revoke-session]");
+    if (!button) return;
+    const username = button.getAttribute("data-revoke-session");
+    const self = username === App.actor;
+    if (!confirm(self
+      ? "Cabut sesi login Anda sendiri? Anda akan keluar dari halaman ini."
+      : `Cabut sesi login ${username}? Pengguna harus login ulang.`)) return;
+    try {
+      await api(`api/users/${encodeURIComponent(username)}/sessions/revoke`, {
+        method: "POST", body: {},
+      });
+      if (self) {
+        localStorage.removeItem("editgw.token");
+        App.token = null;
+        App.actor = null;
+        location.replace("login.html");
+        return;
+      }
+      toast(`Sesi ${username} dicabut.`, "ok");
+      await load(true);
+    } catch (err) {
+      toast(err.message || "Gagal mencabut sesi.", "err");
+    }
+  });
+}
+const sessionRefreshBtn = document.getElementById("sessionRefreshBtn");
+if (sessionRefreshBtn) {
+  sessionRefreshBtn.addEventListener("click", () => load(true));
 }
 
 const userRowsEl = document.getElementById("userRows");

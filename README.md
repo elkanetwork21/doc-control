@@ -663,6 +663,9 @@ Yang sudah diperkeras:
 - **Satu perangkat per akun**: akun hanya boleh punya satu sesi aktif. Login
   dari perangkat lain ditolak `409 session_active` selama sesi lama belum
   logout atau kedaluwarsa, sehingga akun tidak bisa dipakai bersamaan.
+  ADMIN memantau sesi aktif (pengguna, perangkat, IP, waktu login, aktivitas
+  terakhir, sisa waktu) dan mencabutnya dari **Administrator → Pengguna →
+  Sesi login aktif**; percabutan dicatat di audit (`auth.session_revoked`).
 - **Password** disimpan dengan PBKDF2-HMAC-SHA256 (260.000 iterasi, salt acak).
   Hash lama (SHA-256 cepat) otomatis di-upgrade saat login berikutnya.
   Minimal 8 karakter dan tidak boleh sama dengan username.

@@ -432,8 +432,9 @@ Alurnya sama, beda path dan tool:
 - [ ] `DOCGW_AV_REQUIRED=1` dan `/api/health` menunjukkan `engine: clamd`.
 - [ ] Pahami aturan **satu sesi per akun**: login dari perangkat lain ditolak
       selama sesi lama aktif; logout dulu atau tunggu `DOCGW_SESSION_HOURS`.
-      Jika perangkat hilang, ADMIN dapat mereset password akun itu untuk
-      mencabut sesinya.
+      Jika perangkat hilang, ADMIN mencabut sesinya dari **Administrator →
+      Pengguna → Sesi login aktif** (perangkat, IP, login, aktivitas terakhir,
+      dan sisa waktu tampil di situ).
 - [ ] `DOC-CONTROL` read-only untuk pegawai; `WORK-AREA` per-user.
 - [ ] Port 8080 hanya dari LAN; akses user lewat HTTPS reverse proxy.
 - [ ] Pegawai sudah mencoba **Pasang app** lewat alamat HTTPS (PWA terpasang).

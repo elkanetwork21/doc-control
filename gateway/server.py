@@ -380,8 +380,18 @@ class Api:
 
     @route("POST", r"^/api/login$")
     def login(self, actor, body, params):
-        return self.gateway.login(body.get("username"), body.get("password"),
-                                  ip=getattr(self._local, "ip", None))
+        return self.gateway.login(
+            body.get("username"), body.get("password"),
+            ip=getattr(self._local, "ip", None),
+            user_agent=getattr(self._local, "user_agent", None))
+
+    @route("GET", r"^/api/sessions$")
+    def sessions(self, actor, body, params):
+        return {"sessions": self.gateway.list_sessions(actor)}
+
+    @route("POST", r"^/api/users/(?P<username>[^/]+)/sessions/revoke$")
+    def revoke_session(self, actor, body, params, username):
+        return self.gateway.revoke_session(actor, username)
 
     @route("POST", r"^/api/logout$")
     def logout(self, actor, body, params):
@@ -838,6 +848,7 @@ def make_handler(api):
                         continue
                     handler = getattr(api, name)
                     api._local.ip = self.client_address[0]
+                    api._local.user_agent = (self.headers.get("User-Agent") or "")[:300]
                     result = handler(actor, body, params, **match.groupdict())
                     if isinstance(result, DownloadResponse):
                         return self._send_download(result)

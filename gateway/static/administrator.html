@@ -12,7 +12,7 @@
     document.write('<base href="' + base + '">');
   })();
 </script>
-<link rel="stylesheet" href="assets/app.css?v=29">
+<link rel="stylesheet" href="assets/app.css?v=30">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#2563eb">
 <script src="assets/theme.js?v=27"></script>
@@ -415,6 +415,25 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
       </div>
     </section>
 
+    <section class="card" data-view="pengguna">
+      <div class="card-head">
+        <h2>Sesi login aktif</h2>
+        <span class="hint" id="sessionCount"></span>
+        <span class="spacer"></span>
+        <button class="btn sm" type="button" id="sessionRefreshBtn">Muat ulang</button>
+      </div>
+      <p class="hint" style="padding:0 1rem .75rem">
+        Satu akun hanya boleh login di satu perangkat. Cabut sesi di sini bila
+        pengguna kehilangan perangkat atau lupa logout; pengguna harus login ulang.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Pengguna</th><th>Peran</th><th>Perangkat</th><th>IP</th><th>Login</th><th>Terakhir aktif</th><th>Berakhir</th><th class="right">Aksi</th></tr></thead>
+          <tbody id="sessionRows"></tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="card" data-view="dokumen">
       <div class="card-head">
         <h2>Dokumen otoritatif</h2>
@@ -607,8 +626,8 @@ Remove-Item "$env:LOCALAPPDATA\EditGateway" -Recurse</pre>
 
 <script src="assets/vendor/mammoth.browser.min.js?v=27"></script>
 <script src="assets/vendor/xlsx.full.min.js?v=27"></script>
-<script src="assets/app.js?v=29"></script>
+<script src="assets/app.js?v=30"></script>
 <script src="assets/pwa-install.js?v=27"></script>
-<script src="assets/administrator.js?v=29"></script>
+<script src="assets/administrator.js?v=30"></script>
 </body>
 </html>
