@@ -12,7 +12,7 @@
     document.write('<base href="' + base + '">');
   })();
 </script>
-<link rel="stylesheet" href="assets/app.css?v=28">
+<link rel="stylesheet" href="assets/app.css?v=29">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0d1b3a">
 <script src="assets/theme.js?v=27"></script>
@@ -110,7 +110,8 @@
             <label class="field" for="username">
               <span>Username</span>
               <input id="username" autocomplete="username" required
-                     placeholder="nama.pengguna" spellcheck="false">
+                     placeholder="nama.pengguna" spellcheck="false"
+                     autocapitalize="none" autocorrect="off">
             </label>
             <label class="field" for="password">
               <span>Password</span>
@@ -161,7 +162,7 @@
     </section>
   </main>
 
-  <script src="assets/app.js?v=27"></script>
+  <script src="assets/app.js?v=29"></script>
   <script src="assets/pwa-install.js?v=27"></script>
   <script>
   (async function () {
@@ -185,6 +186,15 @@
       password.addEventListener("keydown", showCaps);
       password.addEventListener("keyup", showCaps);
       password.addEventListener("blur", () => capsHint && capsHint.classList.add("hide"));
+    }
+
+    // Username selalu huruf kecil; rapikan saat diketik/ditempel.
+    if (username) {
+      username.addEventListener("input", (event) => {
+        const start = event.target.selectionStart;
+        event.target.value = event.target.value.toLowerCase();
+        try { event.target.setSelectionRange(start, start); } catch (e) { /* abaikan */ }
+      });
     }
 
     if (toggle && password) {

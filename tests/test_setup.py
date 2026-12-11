@@ -130,11 +130,11 @@ class SetupCase(unittest.TestCase):
         self.assertEqual(config["work_smb_base"], "\\\\NAS\\WORK-AREA")
         self.assertEqual(config["doc_smb_base"], "\\\\NAS\\DOC-CONTROL")
 
+        # Instalasi baru harus benar-benar kosong: tanpa departemen/tipe default.
         departments = self.call("GET", "/api/departments", actor="admin")
-        self.assertEqual({d["code"] for d in departments["departments"]},
-                         {"FIN", "OPS", "HR"})
+        self.assertEqual(departments["departments"], [])
         types = self.call("GET", "/api/document-types", actor="admin")
-        self.assertTrue(types["document_types"])
+        self.assertEqual(types["document_types"], [])
 
         audit = self.call("GET", "/api/audit?limit=50", actor="admin")
         actions = {entry["action"] for entry in audit["audit"]}

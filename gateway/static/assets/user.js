@@ -523,16 +523,25 @@ const Upload = { file: null, titleEdited: false, busy: false };
 function renderUploadForm() {
   const sel = document.getElementById("uploadType");
   if (!sel) return;
+  const hint = document.getElementById("uploadTypeHint");
   const current = sel.value;
   if (!U.types.length) {
     sel.innerHTML = '<option value="">Belum ada tipe dokumen</option>';
+    if (hint) {
+      hint.textContent = "Minta IT menambahkan tipe dokumen di halaman " +
+        "Administrator sebelum mengunggah.";
+      hint.hidden = false;
+    }
     syncUploadSubmit();
     return;
   }
+  if (hint) hint.hidden = true;
   sel.innerHTML = '<option value="" disabled selected>Pilih tipe dokumen…</option>' +
     U.types.map((t) =>
       `<option value="${esc(t.id)}">${esc(t.code)} — ${esc(t.name)}</option>`).join("");
-  if (current) sel.value = current;
+  // Satu tipe = tidak perlu memilih; langsung dipakai.
+  if (U.types.length === 1) sel.value = String(U.types[0].id);
+  else if (current) sel.value = current;
   syncUploadSubmit();
 }
 

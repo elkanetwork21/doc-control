@@ -9,8 +9,8 @@ from .errors import ApiError
 from .service import (
     MIN_PASSWORD_LEN, _check_password, _hash_password, normalize_smb_base)
 
-# Departemen bisa dikelola IT dari UI; kode ini juga dipakai sebagai folder
-# default saat dokumen baru disetujui.
+# Data demo saja (dipakai --seed). Instalasi baru lewat wizard/--init sengaja
+# dibuat kosong: departemen dan tipe dokumen diisi IT dari halaman Administrator.
 DEPARTMENTS = [
     ("FIN", "Finance"),
     ("OPS", "Operasional"),
@@ -136,16 +136,8 @@ def complete_setup(gateway, username, display_name, password,
             " department, active, password_hash, created_at)"
             " VALUES (?, ?, '', 'ADMIN', '', 1, ?, ?)",
             (username, display_name, _hash_password(password), now_iso))
-        for code, name in DEPARTMENTS:
-            conn.execute(
-                "INSERT OR IGNORE INTO departments (code, name, active, created_at)"
-                " VALUES (?, ?, 1, ?)", (code, name, now_iso))
-        if conn.execute("SELECT COUNT(*) FROM document_types").fetchone()[0] == 0:
-            for code, name, desc in DOCUMENT_TYPES:
-                conn.execute(
-                    "INSERT INTO document_types (code, name, description, active,"
-                    " created_at) VALUES (?, ?, ?, 1, ?)",
-                    (code, name, desc, now_iso))
+        # Instalasi baru sengaja tanpa departemen/tipe dokumen: IT mengisinya
+        # sendiri dari halaman Administrator supaya data awal benar-benar kosong.
         for key, value in (("work_smb_base", work), ("doc_smb_base", doc)):
             conn.execute(
                 "INSERT OR REPLACE INTO settings (key, value, updated_at)"
@@ -162,9 +154,9 @@ def complete_setup(gateway, username, display_name, password,
 def initialize(gateway):
     """Siapkan instalasi produksi: satu akun ADMIN, tanpa file/data demo.
 
-    Password admin dibaca dari env ``DOCGW_ADMIN_PASSWORD``. Departemen dan tipe
-    dokumen default ikut dibuat (bisa diubah IT setelah login). Penanda
-    ``initialized_at`` di tabel settings membuat proses ini tidak pernah
+    Password admin dibaca dari env ``DOCGW_ADMIN_PASSWORD``. Tidak ada
+    departemen atau tipe dokumen default — keduanya diisi IT setelah login.
+    Penanda ``initialized_at`` di tabel settings membuat proses ini tidak pernah
     mengulang pembuatan akun, jadi user yang sudah dihapus tidak muncul lagi
     saat container restart.
 
@@ -188,15 +180,6 @@ def initialize(gateway):
         " department, active, password_hash, created_at)"
         " VALUES (?, ?, '', 'ADMIN', '', 1, ?, ?)",
         (INIT_ADMIN_USERNAME, "Administrator", _hash_password(password), now_iso))
-    for code, name in DEPARTMENTS:
-        conn.execute(
-            "INSERT OR IGNORE INTO departments (code, name, active, created_at)"
-            " VALUES (?, ?, 1, ?)", (code, name, now_iso))
-    if conn.execute("SELECT COUNT(*) FROM document_types").fetchone()[0] == 0:
-        for code, name, desc in DOCUMENT_TYPES:
-            conn.execute(
-                "INSERT INTO document_types (code, name, description, active, created_at)"
-                " VALUES (?, ?, ?, 1, ?)", (code, name, desc, now_iso))
     conn.execute(
         "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
         ("initialized_at", now_iso, now_iso))

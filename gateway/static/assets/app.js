@@ -262,7 +262,32 @@ function warnIfFramed() {
 
 /* ------------------------------------------------------------------ dialog */
 // Validasi field form dialog (dipakai semua halaman). Field boleh membawa
-// metadata: required, minlength, maxlength, pattern, matches, validate.
+// metadata: required, minlength, maxlength, pattern, matches, duplicate,
+// validate, uppercase/transform (normalisasi saat diketik), autoFrom (isi
+// otomatis dari kolom lain), strength + reveal (khusus password).
+function dialogNormalize(field, value) {
+  let text = value === undefined || value === null ? "" : String(value);
+  if (field.uppercase) text = text.toUpperCase();
+  if (typeof field.transform === "function") text = field.transform(text);
+  return text;
+}
+
+// Skor 0-4 untuk meter kekuatan password; dipakai dialog dan wizard setup.
+function passwordStrength(value) {
+  const text = String(value || "");
+  if (!text) return { score: 0, label: "" };
+  let score = 0;
+  if (text.length >= 8) score += 1;
+  if (text.length >= 12) score += 1;
+  if (/[a-z]/.test(text) && /[A-Z]/.test(text)) score += 1;
+  if (/\d/.test(text)) score += 1;
+  if (/[^A-Za-z0-9]/.test(text)) score += 1;
+  if (/(.)\1{2,}/.test(text)) score = Math.max(0, score - 1);
+  const labels = ["Sangat lemah", "Lemah", "Cukup", "Kuat", "Sangat kuat"];
+  const level = Math.min(4, Math.max(0, score - 1));
+  return { score: level, label: labels[level] };
+}
+
 function dialogFieldError(field, value, values) {
   const text = value === undefined || value === null ? "" : String(value);
   if (field.required && !text.trim()) {
@@ -277,6 +302,10 @@ function dialogFieldError(field, value, values) {
   }
   if (field.pattern && text.trim() && !new RegExp(field.pattern).test(text.trim())) {
     return field.patternMessage || "Format isian belum sesuai.";
+  }
+  if (typeof field.duplicate === "function" && text.trim()) {
+    const message = field.duplicate(text.trim(), values);
+    if (message) return message;
   }
   if (field.matches && text !== values[field.matches]) {
     return field.matchesMessage || "Isian tidak sama dengan kolom sebelumnya.";
@@ -298,6 +327,11 @@ function openDialog(opts) {
     const hint = field.hint ? `<p class="field-hint">${esc(field.hint)}</p>` : "";
     const counter = field.maxlength
       ? `<small class="char-counter" data-counter="${esc(field.name)}">0/${field.maxlength}</small>`
+      : "";
+    const strength = field.strength
+      ? `<div class="pw-strength" data-strength-for="${esc(field.name)}" hidden>` +
+        '<span class="pw-strength-track"><i></i></span>' +
+        '<small class="pw-strength-label"></small></div>'
       : "";
     let control;
     if (field.type === "select") {
@@ -323,8 +357,13 @@ function openDialog(opts) {
         `${field.max !== undefined ? `max="${esc(field.max)}"` : ""} ` +
         `${field.step !== undefined ? `step="${esc(field.step)}"` : ""} ${required}>`;
     }
-    return `<label class="field" for="${id}"><span>${esc(field.label)}</span>` +
-      control + hint + counter +
+    if (field.reveal) {
+      control = `<div class="input-reveal">${control}` +
+        `<button type="button" class="btn ghost sm" data-reveal="${esc(field.name)}">Lihat</button></div>`;
+    }
+    return `<label class="field" for="${id}"><span>${esc(field.label)}` +
+      (field.required ? ' <em class="req" aria-hidden="true">*</em>' : "") + `</span>` +
+      control + hint + counter + strength +
       `<p class="field-error" data-error-for="${esc(field.name)}" hidden></p></label>`;
   }).join("");
 
@@ -363,7 +402,10 @@ function openDialog(opts) {
     const values = {};
     fields.forEach((field) => {
       const input = form.elements[field.name];
-      values[field.name] = input ? input.value : "";
+      let value = input ? input.value : "";
+      // Password tidak di-trim; kolom lain dibersihkan dari spasi tepi.
+      if (field.type !== "password") value = String(value).trim();
+      values[field.name] = value;
     });
     return values;
   };
@@ -378,10 +420,55 @@ function openDialog(opts) {
     }
   };
 
+  const updateStrength = (field) => {
+    if (!field.strength) return;
+    const box = form.querySelector(`[data-strength-for="${field.name}"]`);
+    const input = form.elements[field.name];
+    if (!box || !input) return;
+    const result = passwordStrength(input.value);
+    box.hidden = !input.value;
+    box.setAttribute("data-level", String(result.score));
+    const label = box.querySelector(".pw-strength-label");
+    if (label) label.textContent = result.label;
+  };
+
+  // Kolom turunan (mis. kode dari nama) hanya terisi otomatis selama pengguna
+  // belum menyentuhnya, jadi isian manual tidak pernah ditimpa.
+  const touched = new Set();
+
+  form.querySelectorAll("[data-reveal]").forEach((button) => {
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      const input = form.elements[button.getAttribute("data-reveal")];
+      if (!input) return;
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      button.textContent = show ? "Sembunyikan" : "Lihat";
+      input.focus();
+    });
+  });
+
   form.addEventListener("input", (event) => {
     const field = fields.find((item) => form.elements[item.name] === event.target);
     if (!field) return;
+    touched.add(field.name);
+    const normalized = dialogNormalize(field, event.target.value);
+    if (normalized !== event.target.value) {
+      const start = event.target.selectionStart;
+      event.target.value = normalized;
+      try { event.target.setSelectionRange(start, start); } catch (err) { /* tipe input tanpa seleksi */ }
+    }
+    fields.forEach((other) => {
+      if (!other.autoFrom || other.autoFrom.field !== field.name) return;
+      if (touched.has(other.name)) return;
+      const target = form.elements[other.name];
+      if (!target) return;
+      target.value = other.autoFrom.derive(event.target.value) || "";
+      updateCounter(other);
+      updateStrength(other);
+    });
     updateCounter(field);
+    updateStrength(field);
     // Bersihkan error begitu pengguna memperbaiki isian.
     if (!dialogFieldError(field, event.target.value, readValues())) {
       showFieldError(field, "");
@@ -389,7 +476,17 @@ function openDialog(opts) {
   });
   form.addEventListener("change", (event) => {
     const field = fields.find((item) => form.elements[item.name] === event.target);
-    if (field) updateCounter(field);
+    if (field) {
+      updateCounter(field);
+      updateStrength(field);
+    }
+  });
+  // Tampilkan kesalahan saat kolom ditinggalkan, bukan hanya saat submit.
+  form.addEventListener("focusout", (event) => {
+    const field = fields.find((item) => form.elements[item.name] === event.target);
+    if (!field || field.readonly) return;
+    const message = dialogFieldError(field, event.target.value, readValues());
+    if (message) showFieldError(field, message);
   });
 
   form.addEventListener("keydown", (event) => {
@@ -404,6 +501,13 @@ function openDialog(opts) {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    // Normalisasi akhir (mis. kode jadi huruf besar) sebelum divalidasi.
+    fields.forEach((field) => {
+      const input = form.elements[field.name];
+      if (!input || field.type === "password") return;
+      const normalized = dialogNormalize(field, input.value);
+      if (normalized !== input.value) input.value = normalized;
+    });
     const values = readValues();
     let firstInvalid = null;
     fields.forEach((field) => {
@@ -429,6 +533,7 @@ function openDialog(opts) {
   });
 
   fields.forEach(updateCounter);
+  fields.forEach(updateStrength);
   dlg.showModal();
   const first = form.querySelector("input:not([readonly]), textarea, select");
   if (first) setTimeout(() => first.focus(), 40);

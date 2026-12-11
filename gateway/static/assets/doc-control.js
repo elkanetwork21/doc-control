@@ -807,10 +807,19 @@ document.getElementById("newDocQueue").addEventListener("click", async (event) =
       desc: "Tentukan departemen tujuan. File disimpan di &lt;folder departemen&gt;/&lt;jenis dokumen&gt;/ sesuai struktur di NAS.",
       fields: [
         { name: "department", label: "Departemen tujuan", type: "select", required: true,
-          options: D.departments.map((d) => ({
-            value: d.code, label: `${d.code} — ${d.name}`,
-          })) },
-        { name: "doc_code", label: "Kode dokumen (opsional)", placeholder: "DC-OPS-XXXX" },
+          options: [{ value: "", label: D.departments.length
+            ? "Pilih departemen…"
+            : "— belum ada departemen —" }].concat(
+            D.departments.map((d) => ({
+              value: d.code, label: `${d.code} — ${d.name}`,
+            }))),
+          validate: (value) => (value ? "" : (D.departments.length
+            ? "Pilih departemen tujuan."
+            : "Belum ada departemen. Tambahkan dulu di halaman Administrator.")) },
+        { name: "doc_code", label: "Kode dokumen (opsional)", placeholder: "DC-OPS-XXXX",
+          uppercase: true,
+          autoFrom: { field: "department", derive: (code) => (code ? "DC-" + code + "-" : "") },
+          hint: "Awalan terisi dari departemen; tinggal lengkapi nomornya." },
       ],
       confirm: "Setujui",
       onSubmit: async (values) => {

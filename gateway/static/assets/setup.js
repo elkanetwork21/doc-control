@@ -59,6 +59,28 @@ function readValues() {
   };
 }
 
+// Meter kekuatan password + penanda kecocokan, supaya kesalahan ketahuan
+// sebelum menekan Lanjut.
+function updatePasswordFeedback() {
+  const password = el("setupPassword").value;
+  const box = el("setupPwStrength");
+  if (box) {
+    const result = passwordStrength(password);
+    box.hidden = !password;
+    box.setAttribute("data-level", String(result.score));
+    const label = box.querySelector(".pw-strength-label");
+    if (label) label.textContent = result.label;
+  }
+  const hint = el("setupConfirmHint");
+  if (hint) {
+    const confirm = el("setupConfirm").value;
+    const match = !!confirm && confirm === password;
+    hint.textContent = !confirm ? "" : (match ? "Password cocok." : "Belum sama dengan password.");
+    hint.classList.toggle("text-emerald-600", match);
+    hint.classList.toggle("text-rose-600", !!confirm && !match);
+  }
+}
+
 function validateStep1() {
   const values = readValues();
   const min = (S.status && S.status.min_password_length) || 6;
@@ -203,6 +225,10 @@ async function finishSetup() {
     const start = event.target.selectionStart;
     event.target.value = event.target.value.toLowerCase();
     event.target.setSelectionRange(start, start);
+  });
+
+  ["setupPassword", "setupConfirm"].forEach((id) => {
+    el(id).addEventListener("input", updatePasswordFeedback);
   });
 
   reloadStatus();

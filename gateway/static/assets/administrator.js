@@ -500,9 +500,26 @@ function renderTypes() {
     </tr>`).join("");
 }
 
+// Bantu isi kode/nama akun dari nama yang diketik: "Human Resources" ->
+// "HUMAN_RESOURCES", "Budi Santoso" -> "budi.santoso".
+function codeFromName(value) {
+  return String(value || "")
+    .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase().replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "").slice(0, 20);
+}
+
+function usernameFromName(value) {
+  return String(value || "")
+    .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9._-]+/g, ".")
+    .replace(/^[._-]+|[._-]+$/g, "").slice(0, 32);
+}
+
 function openUserDialog(username) {
   const user = username ? A.users.find((u) => u.username === username) : null;
   const isEdit = !!user;
+  const hasDepartment = A.departments.some((d) => d.active);
   openDialog({
     title: isEdit ? `Edit pengguna ${username}` : "Tambah pengguna",
     confirm: isEdit ? "Simpan" : "Tambah",
@@ -510,9 +527,13 @@ function openUserDialog(username) {
       { name: "username", label: "Username", required: true,
         value: user ? user.username : "", readonly: isEdit,
         placeholder: "nama.pengguna", autocomplete: "off",
-        pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$",
-        patternMessage: "3-32 karakter: huruf, angka, titik, garis bawah, strip.",
-        hint: "Dipakai untuk login; tidak bisa diubah setelah dibuat." },
+        transform: (value) => value.toLowerCase(),
+        autoFrom: isEdit ? null : { field: "display_name", derive: usernameFromName },
+        pattern: "^[a-z0-9][a-z0-9._-]{2,31}$",
+        patternMessage: "3-32 karakter: huruf kecil, angka, titik, garis bawah, strip.",
+        duplicate: (value) => (!isEdit && A.users.some((u) => u.username === value)
+          ? "Username sudah dipakai." : ""),
+        hint: "Terisi otomatis dari nama; dipakai login dan tidak bisa diubah setelah dibuat." },
       { name: "display_name", label: "Nama lengkap", required: true,
         maxlength: 80, value: user ? (user.display_name || "") : "" },
       { name: "email", label: "Email", value: user ? (user.email || "") : "",
@@ -528,7 +549,9 @@ function openUserDialog(username) {
         ],
         value: user ? user.role : "USER" },
       { name: "department", label: "Departemen (wajib untuk USER)", type: "select",
-        options: [{ value: "", label: "— tidak perlu (DC/IT) —" }].concat(
+        options: [{ value: "", label: hasDepartment
+          ? "— tidak perlu (DC/IT) —"
+          : "— belum ada departemen aktif —" }].concat(
           A.departments
             .filter((d) => d.active || (user && d.code === user.department))
             .map((d) => ({
@@ -536,12 +559,15 @@ function openUserDialog(username) {
               label: `${d.code} — ${d.name}${d.active ? "" : " (nonaktif)"}`,
             }))),
         value: user ? (user.department || "") : "",
-        validate: (value, values) =>
-          (values.role === "USER" && !value
-            ? "Pilih departemen untuk peran USER." : "") },
+        validate: (value, values) => {
+          if (values.role !== "USER" || value) return "";
+          return hasDepartment
+            ? "Pilih departemen untuk peran USER."
+            : "Belum ada departemen aktif. Tambahkan dulu di menu Departemen.";
+        } },
       { name: "password", label: isEdit ? "Password baru (opsional)" : "Password",
         type: "password", required: !isEdit, autocomplete: "new-password",
-        minlength: 8,
+        minlength: 8, strength: true, reveal: true,
         placeholder: isEdit ? "Kosongkan bila tidak diubah" : "Minimal 8 karakter",
         hint: "Minimal 8 karakter dan tidak sama dengan username.",
         validate: (value, values) =>
@@ -551,6 +577,7 @@ function openUserDialog(username) {
       { name: "password_confirm",
         label: isEdit ? "Ulangi password baru" : "Ulangi password",
         type: "password", required: !isEdit, autocomplete: "new-password",
+        reveal: true,
         matches: "password",
         matchesMessage: "Ulangi password tidak sama." },
       ...(isEdit ? [{ name: "active", label: "Aktif", type: "select", required: true,
@@ -668,12 +695,21 @@ function openDepartmentDialog(deptId) {
       : "Kode dipakai sebagai batas akses pegawai. Folder diisi nama folder departemen di NAS (mis. FINANCE).",
     fields: [
       { name: "code", label: "Kode", required: true,
-        value: dept ? dept.code : "", placeholder: "FIN" },
-      { name: "name", label: "Nama", required: true,
+        value: dept ? dept.code : "", placeholder: "FIN",
+        uppercase: true, maxlength: 20,
+        pattern: "^[A-Z0-9][A-Z0-9_-]{1,19}$",
+        patternMessage: "2-20 karakter: huruf, angka, garis bawah, strip.",
+        autoFrom: isEdit ? null : { field: "name", derive: codeFromName },
+        duplicate: (value) => (A.departments.some((d) => d.code === value &&
+          (!isEdit || d.id !== deptId)) ? "Kode departemen sudah ada." : ""),
+        hint: "Terisi otomatis dari nama; bisa diubah." },
+      { name: "name", label: "Nama", required: true, maxlength: 80,
         value: dept ? dept.name : "", placeholder: "Finance" },
       { name: "folder", label: "Folder di DOC-CONTROL (opsional)",
         value: dept ? (dept.folder || "") : "",
-        placeholder: "FINANCE atau 1.1. DOKUMEN PRW/FINANCE" },
+        autoFrom: isEdit ? null : { field: "name", derive: (value) => value.trim().toUpperCase() },
+        placeholder: "FINANCE atau 1.1. DOKUMEN PRW/FINANCE",
+        hint: "Kosongkan untuk mengikuti nama folder yang sudah ada di NAS." },
       ...(isEdit ? [{ name: "active", label: "Status", type: "select",
         options: [{ value: "1", label: "Aktif" }, { value: "0", label: "Nonaktif" }],
         value: dept.active ? "1" : "0" }] : []),
@@ -974,6 +1010,12 @@ if (userImportBtn && userImportFile) {
     const file = userImportFile.files && userImportFile.files[0];
     if (!file) return;
     const status = document.getElementById("userImportStatus");
+    if (file.size > 2 * 1024 * 1024) {
+      if (status) status.textContent = "File CSV maksimal 2 MB.";
+      toast("File CSV maksimal 2 MB.", "err");
+      userImportFile.value = "";
+      return;
+    }
     userImportBtn.disabled = true;
     if (status) status.textContent = "Mengimpor " + file.name + "…";
     try {
@@ -1044,6 +1086,22 @@ if (testEmailBtn) testEmailBtn.addEventListener("click", testEmail);
       input.addEventListener("change", dirty);
     }
   });
+
+// Pilih keamanan = isi port yang lazim, tanpa menimpa port yang sudah diubah manual.
+const smtpSecurityEl = document.getElementById("smtpSecurity");
+if (smtpSecurityEl) {
+  smtpSecurityEl.addEventListener("change", () => {
+    const port = document.getElementById("smtpPort");
+    if (!port) return;
+    const current = port.value.trim();
+    if (current && !["25", "465", "587"].includes(current)) return;
+    const preset = { starttls: "587", ssl: "465", none: "25" }[smtpSecurityEl.value];
+    if (preset) {
+      port.value = preset;
+      A.emailDirty = true;
+    }
+  });
+}
 
 const docSearchEl = document.getElementById("docSearch");
 if (docSearchEl) {
@@ -1178,7 +1236,12 @@ if (addTypeBtn) {
     openDialog({
       title: "Tambah tipe dokumen",
       fields: [
-        { name: "code", label: "Kode", required: true, placeholder: "SOP" },
+        { name: "code", label: "Kode", required: true, placeholder: "SOP",
+          uppercase: true,
+          autoFrom: { field: "name", derive: codeFromName },
+          duplicate: (value) => (A.types.some((t) => t.code === value)
+            ? "Kode tipe dokumen sudah ada." : ""),
+          hint: "Terisi otomatis dari nama; bisa diubah." },
         { name: "name", label: "Nama", required: true, placeholder: "SOP / Prosedur" },
         { name: "description", label: "Deskripsi", type: "textarea", rows: 2 },
       ],
@@ -1218,6 +1281,12 @@ if (typeImportBtn && typeImportFile) {
     const file = typeImportFile.files && typeImportFile.files[0];
     if (!file) return;
     const status = document.getElementById("typeImportStatus");
+    if (file.size > 2 * 1024 * 1024) {
+      if (status) status.textContent = "File CSV maksimal 2 MB.";
+      toast("File CSV maksimal 2 MB.", "err");
+      typeImportFile.value = "";
+      return;
+    }
     typeImportBtn.disabled = true;
     if (status) status.textContent = "Mengimpor " + file.name + "…";
     try {
@@ -1255,10 +1324,15 @@ document.getElementById("typeRows").addEventListener("click", async (event) => {
     openDialog({
       title: "Edit tipe dokumen",
       fields: [
-        { name: "code", label: "Kode", required: true, value: t ? t.code : "" },
+        { name: "code", label: "Kode", required: true, value: t ? t.code : "",
+          uppercase: true,
+          duplicate: (value) => (A.types.some((x) => x.code === value && x.id !== id)
+            ? "Kode tipe dokumen sudah ada." : "") },
         { name: "name", label: "Nama", required: true, value: t ? t.name : "" },
         { name: "description", label: "Deskripsi", type: "textarea", rows: 2, value: t ? (t.description || "") : "" },
-        { name: "active", label: "Aktif (1/0)", value: t ? (t.active ? "1" : "0") : "1" },
+        { name: "active", label: "Status", type: "select",
+          options: [{ value: "1", label: "Aktif" }, { value: "0", label: "Nonaktif" }],
+          value: t ? (t.active ? "1" : "0") : "1" },
       ],
       confirm: "Simpan",
       onSubmit: async (values) => {

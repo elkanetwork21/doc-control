@@ -185,10 +185,11 @@ volumes:
 Catatan konfigurasi:
 
 - Start pertama membuka **wizard penyiapan awal** di `/setup`: akun
-  administrator, path jaringan, lalu ringkasan. Wizard membuat satu akun ADMIN
-  beserta departemen (FIN/OPS/HR) dan tipe dokumen awal tanpa menulis file demo
-  ke `DOC-CONTROL`. Setelah selesai wizard terkunci (penanda `initialized_at`),
-  jadi user yang dihapus tidak muncul kembali saat restart.
+  administrator, path jaringan, lalu ringkasan. Wizard hanya membuat satu akun
+  ADMIN — tidak ada departemen, tipe dokumen, atau file demo. Setelah login,
+  isi departemen dan tipe dokumen dari halaman Administrator. Setelah selesai
+  wizard terkunci (penanda `initialized_at`), jadi user yang dihapus tidak
+  muncul kembali saat restart.
 - Image default **tidak** menjalankan `--seed`, jadi instalasi baru tidak punya
   akun (`budi`, `sari`, `dewi`, `it`) maupun dokumen demo. `--seed` hanya untuk
   pengembangan lokal.

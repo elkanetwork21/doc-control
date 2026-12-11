@@ -326,6 +326,58 @@
     @apply text-amber-600;
   }
 
+  .field > span .req {
+    @apply not-italic text-rose-500;
+  }
+
+  .input-reveal {
+    @apply flex items-center gap-1.5;
+  }
+
+  .input-reveal input {
+    @apply min-w-0 flex-1;
+  }
+
+  .pw-strength {
+    @apply mt-1.5 flex items-center gap-2;
+  }
+
+  .pw-strength[hidden] {
+    display: none;
+  }
+
+  .pw-strength-track {
+    @apply h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200;
+  }
+
+  .pw-strength-track i {
+    @apply block h-full w-0 rounded-full bg-rose-500 transition-all;
+  }
+
+  .pw-strength[data-level="1"] .pw-strength-track i {
+    width: 25%;
+    @apply bg-rose-500;
+  }
+
+  .pw-strength[data-level="2"] .pw-strength-track i {
+    width: 50%;
+    @apply bg-amber-500;
+  }
+
+  .pw-strength[data-level="3"] .pw-strength-track i {
+    width: 75%;
+    @apply bg-emerald-500;
+  }
+
+  .pw-strength[data-level="4"] .pw-strength-track i {
+    width: 100%;
+    @apply bg-emerald-600;
+  }
+
+  .pw-strength-label {
+    @apply text-[11px] font-medium text-slate-500;
+  }
+
   .toolbar {
     @apply flex flex-wrap items-center gap-2;
   }
@@ -1676,6 +1728,8 @@ html[data-theme="dark"] .dl dd{color:#e2e8f0}
 html[data-theme="dark"] .foot-brand{color:#cbd5e1}
 html[data-theme="dark"] footer.foot .foot-sep{background-color:#475569}
 html[data-theme="dark"] .char-counter.is-near-limit{color:#fbbf24}
+html[data-theme="dark"] .pw-strength-track{background-color:#334155}
+html[data-theme="dark"] .pw-strength-label{color:#94a3b8}
 
 /* Role tag (tabel pengguna) */
 html[data-theme="dark"] .role-tag{box-shadow:inset 0 0 0 1px rgba(148,163,184,.2)}

@@ -12,7 +12,7 @@
     document.write('<base href="' + base + '">');
   })();
 </script>
-<link rel="stylesheet" href="assets/app.css?v=28">
+<link rel="stylesheet" href="assets/app.css?v=29">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#2563eb">
 <script src="assets/theme.js?v=27"></script>
@@ -63,8 +63,8 @@
       </section>
 
       <p class="setup-foot">
-        Setelah selesai, pengguna, departemen, tipe dokumen, dan path bisa diubah
-        kapan saja dari halaman Administrator.
+        Setelah selesai, departemen, tipe dokumen, pengguna, dan path diisi dari
+        halaman Administrator — instalasi baru dimulai tanpa data contoh.
       </p>
     </aside>
 
@@ -115,7 +115,12 @@
               <span>Ulangi password</span>
               <input id="setupConfirm" type="password" autocomplete="new-password"
                      placeholder="Ketik ulang password" required>
+              <small class="field-hint" id="setupConfirmHint"></small>
             </label>
+          </div>
+          <div class="pw-strength" id="setupPwStrength" hidden>
+            <span class="pw-strength-track"><i></i></span>
+            <small class="pw-strength-label"></small>
           </div>
           <label class="setup-show" for="showPassword">
             <input id="showPassword" type="checkbox">
@@ -206,9 +211,9 @@
 
         <div class="callout mt-5">
           <div>
-            Akun administrator, departemen awal (FIN/OPS/HR), dan tipe dokumen awal
-            (SOP, Laporan, Formulir, Notulen, Lain-lain) akan dibuat sekarang.
-            Setelah ini Anda otomatis masuk ke halaman Administrator.
+            Hanya akun administrator yang dibuat sekarang — belum ada departemen,
+            tipe dokumen, atau dokumen contoh. Setelah ini Anda otomatis masuk ke
+            halaman Administrator untuk mengisi data awal sendiri.
           </div>
         </div>
 
@@ -239,7 +244,8 @@
           <div>
             <b>Langkah berikutnya</b>
             <p class="mt-1">
-              Buat akun Dokumen Control dan pegawai, lalu unduh installer
+              Buat departemen dan tipe dokumen dulu, lalu akun Dokumen Control
+              dan pegawai, dan unduh installer
               <code class="mono">editgw://</code> untuk PC Windows.
             </p>
           </div>
@@ -249,7 +255,7 @@
     </section>
   </main>
 
-  <script src="assets/app.js?v=27"></script>
-  <script src="assets/setup.js?v=27"></script>
+  <script src="assets/app.js?v=29"></script>
+  <script src="assets/setup.js?v=29"></script>
 </body>
 </html>
