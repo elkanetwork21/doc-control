@@ -189,6 +189,9 @@ Catatan konfigurasi:
   beserta departemen (FIN/OPS/HR) dan tipe dokumen awal tanpa menulis file demo
   ke `DOC-CONTROL`. Setelah selesai wizard terkunci (penanda `initialized_at`),
   jadi user yang dihapus tidak muncul kembali saat restart.
+- Image default **tidak** menjalankan `--seed`, jadi instalasi baru tidak punya
+  akun (`budi`, `sari`, `dewi`, `it`) maupun dokumen demo. `--seed` hanya untuk
+  pengembangan lokal.
 - Untuk instalasi otomatis/headless, `--init` + env `DOCGW_ADMIN_PASSWORD`
   masih tersedia: tambahkan `--init` ke `command` dan password ke `.env`,
   lalu hapus keduanya setelah start pertama berhasil.

@@ -15,4 +15,6 @@ VOLUME ["/data"]
 
 EXPOSE 8080
 
-CMD ["python3", "run.py", "--data-dir", "/data", "--host", "0.0.0.0", "--port", "8080", "--seed"]
+# Tanpa --seed: instalasi baru benar-benar kosong dan wizard /setup yang
+# membuat akun ADMIN pertama. Data demo hanya untuk pengembangan lokal.
+CMD ["python3", "run.py", "--data-dir", "/data", "--host", "0.0.0.0", "--port", "8080"]

@@ -641,8 +641,11 @@ docker compose up -d --build     # http://127.0.0.1:8080
 Compose ikut menjalankan **ClamAV** (`clamav/clamav:stable`) dan gateway
 menunggu daemon itu sehat sebelum start, jadi unggahan selalu punya pemindai.
 Start pertama mengunduh basis signature (~300 MB, 2-5 menit) ke volume
-`clamav-db`. Tanpa Docker, pasang ClamAV di host lalu jalankan gateway dengan
-`DOCGW_AV_MODE=clamd`; untuk demo cepat boleh `DOCGW_AV_MODE=off`.
+`clamav-db`. Container **tidak** membuat akun atau dokumen demo: database
+kosong, lalu wizard `/setup` membuat akun ADMIN pertama (data demo hanya
+muncul kalau `run.py` dijalankan manual dengan `--seed`). Tanpa Docker,
+pasang ClamAV di host lalu jalankan gateway dengan `DOCGW_AV_MODE=clamd`;
+untuk demo cepat boleh `DOCGW_AV_MODE=off`.
 
 Di Container Manager, mount induk volume NAS (`/volume1:/nas`) dan folder data
 sekali, jalankan proses sebagai UID yang punya ACL RW hanya di kedua share itu,
