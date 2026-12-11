@@ -1667,3 +1667,67 @@ html[data-theme="dark"] .setup-card-head p{color:#94a3b8}
 html[data-theme="dark"] .setup-summary{background-color:rgba(15,23,42,.6);border-color:#263449}
 html[data-theme="dark"] .setup-done p{color:#94a3b8}
 html[data-theme="dark"] .setup-form .field>span:first-child,html[data-theme="dark"] .setup-show{color:#94a3b8}
+
+/* ------------------------------------------------- sisa permukaan mode gelap */
+
+/* Teks pendukung yang belum dipetakan */
+html[data-theme="dark"] .field>span{color:#cbd5e1}
+html[data-theme="dark"] .dl dd{color:#e2e8f0}
+html[data-theme="dark"] .foot-brand{color:#cbd5e1}
+html[data-theme="dark"] footer.foot .foot-sep{background-color:#475569}
+html[data-theme="dark"] .char-counter.is-near-limit{color:#fbbf24}
+
+/* Role tag (tabel pengguna) */
+html[data-theme="dark"] .role-tag{box-shadow:inset 0 0 0 1px rgba(148,163,184,.2)}
+html[data-theme="dark"] .role-USER{background-color:#13233f;color:#93c5fd;box-shadow:inset 0 0 0 1px rgba(59,130,246,.35)}
+html[data-theme="dark"] .role-DOC_CONTROL{background-color:#241b3f;color:#c4b5fd;box-shadow:inset 0 0 0 1px rgba(139,92,246,.35)}
+html[data-theme="dark"] .role-ADMIN{background-color:#0b2f2b;color:#5eead4;box-shadow:inset 0 0 0 1px rgba(20,184,166,.35)}
+
+/* Token hasil persetujuan */
+html[data-theme="dark"] .token-box{border-color:#1e40af;background-image:linear-gradient(135deg,#13233f,#111a2b)}
+html[data-theme="dark"] .token-value{color:#bfdbfe}
+
+/* Sesi edit & panel tukar token */
+html[data-theme="dark"] .session{border-color:#263449;border-left-color:#3b82f6;background-color:#111a2b;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+html[data-theme="dark"] .path-code{background-color:#1e293b;color:#cbd5e1}
+html[data-theme="dark"] .redeem-panel{border-color:#263449;background-color:rgba(15,23,42,.6)}
+
+/* Unggah dokumen */
+html[data-theme="dark"] .upload-drop{border-color:#334155;background-color:rgba(15,23,42,.6)}
+html[data-theme="dark"] .upload-drop:hover{border-color:#60a5fa;background-color:rgba(23,37,84,.5)}
+html[data-theme="dark"] .upload-drop.is-drag{border-color:#60a5fa;background-color:#172554}
+html[data-theme="dark"] .upload-drop b{color:#e2e8f0}
+html[data-theme="dark"] .upload-file{border-color:#263449;background-color:#111a2b}
+html[data-theme="dark"] .upload-file .ext{background-color:#13233f;color:#93c5fd}
+html[data-theme="dark"] .upload-file .meta b{color:#e2e8f0}
+html[data-theme="dark"] .upload-actions{border-color:#1e293b}
+
+/* Antrean persetujuan */
+html[data-theme="dark"] .queue-item{border-color:#263449;background-color:#111a2b}
+html[data-theme="dark"] .queue-reason{color:#cbd5e1}
+html[data-theme="dark"] .avatar{background-image:linear-gradient(135deg,#172554,#0e7490);color:#93c5fd;box-shadow:inset 0 0 0 1px rgba(96,165,250,.2)}
+
+/* Timeline riwayat */
+html[data-theme="dark"] .tl-rail::before{background-color:#1e293b}
+html[data-theme="dark"] .tl-dot{background-color:#475569;--tw-ring-color:#111a2b}
+
+/* Penjelajah file */
+html[data-theme="dark"] .file-tree .ft-file{color:#cbd5e1}
+html[data-theme="dark"] .file-tree .ft-file:hover,html[data-theme="dark"] .file-tree .ft-folder:hover{background-color:#1e293b}
+html[data-theme="dark"] .file-tree .ft-children{border-color:#1e293b}
+
+/* Pratinjau dokumen */
+html[data-theme="dark"] .preview-frame{background-color:#111a2b}
+html[data-theme="dark"] .preview-fallback svg{color:#475569}
+
+/* Login & setup */
+html[data-theme="dark"] .login-page{background-color:#0b1220;color:#e2e8f0}
+html[data-theme="dark"] .setup-chip{background-color:#13233f;color:#93c5fd;box-shadow:inset 0 0 0 1px rgba(96,165,250,.3)}
+html[data-theme="dark"] .setup-eyebrow{color:#60a5fa}
+html[data-theme="dark"] .setup-secure.is-ok{border-color:#065f46;background-color:#052e2b;color:#a7f3d0}
+html[data-theme="dark"] .setup-secure.is-ok .dot{background-color:#34d399}
+html[data-theme="dark"] .setup-secure.is-warn{border-color:#78350f;background-color:#2a1f0a;color:#fde68a}
+html[data-theme="dark"] .setup-secure.is-warn .dot{background-color:#fbbf24}
+html[data-theme="dark"] .setup-done-icon{background-color:#052e2b;color:#6ee7b7;box-shadow:inset 0 0 0 1px rgba(16,185,129,.35)}
+html[data-theme="dark"] .setup-check.is-warn b{color:#fde68a}
+html[data-theme="dark"] .setup-check.is-error b{color:#fda4af}
