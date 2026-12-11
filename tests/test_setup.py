@@ -122,6 +122,13 @@ class SetupCase(unittest.TestCase):
         self.assertEqual(locked[0], 403)
         self.assertEqual(locked[1]["error"], "setup_locked")
 
+        # Wizard sudah membuat sesi untuk akun ini; login dari perangkat lain
+        # ditolak sampai sesi tersebut logout atau kedaluwarsa.
+        blocked = self.http("POST", "/api/login", body={
+            "username": "admin", "password": "rahasia123"})
+        self.assertEqual(blocked[0], 409, blocked)
+        self.assertEqual(blocked[1]["error"], "session_active")
+        self.call("POST", "/api/logout", body={"token": created["token"]})
         login = self.call("POST", "/api/login", body={
             "username": "admin", "password": "rahasia123"})
         self.assertTrue(login["token"])

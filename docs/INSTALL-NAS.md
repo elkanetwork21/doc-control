@@ -430,6 +430,10 @@ Alurnya sama, beda path dan tool:
 - [ ] Password administrator kuat dan tersimpan di password manager (bukan default).
 - [ ] Tidak ada user demo (`budi`, `sari`, `dewi`, `it`) di database produksi.
 - [ ] `DOCGW_AV_REQUIRED=1` dan `/api/health` menunjukkan `engine: clamd`.
+- [ ] Pahami aturan **satu sesi per akun**: login dari perangkat lain ditolak
+      selama sesi lama aktif; logout dulu atau tunggu `DOCGW_SESSION_HOURS`.
+      Jika perangkat hilang, ADMIN dapat mereset password akun itu untuk
+      mencabut sesinya.
 - [ ] `DOC-CONTROL` read-only untuk pegawai; `WORK-AREA` per-user.
 - [ ] Port 8080 hanya dari LAN; akses user lewat HTTPS reverse proxy.
 - [ ] Pegawai sudah mencoba **Pasang app** lewat alamat HTTPS (PWA terpasang).

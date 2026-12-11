@@ -660,6 +660,9 @@ Yang sudah diperkeras:
   di database hanya disimpan hash SHA-256-nya, kedaluwarsa mengikuti
   `DOCGW_SESSION_HOURS` (default 12 jam), dan semua sesi akun dicabut saat
   password direset/diganti, role berubah, atau akun dinonaktifkan.
+- **Satu perangkat per akun**: akun hanya boleh punya satu sesi aktif. Login
+  dari perangkat lain ditolak `409 session_active` selama sesi lama belum
+  logout atau kedaluwarsa, sehingga akun tidak bisa dipakai bersamaan.
 - **Password** disimpan dengan PBKDF2-HMAC-SHA256 (260.000 iterasi, salt acak).
   Hash lama (SHA-256 cepat) otomatis di-upgrade saat login berikutnya.
   Minimal 8 karakter dan tidak boleh sama dengan username.

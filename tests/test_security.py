@@ -121,8 +121,7 @@ class SecurityCase(unittest.TestCase):
         self.assertIsNone(row["token_plain"])
         self.assertNotIn(approved["token"], row["token_hash"])
 
-    def test_password_disimpan_pbkdf2_dan_sesi_lain_dicabut(self):
-        other = self.login()
+    def test_password_disimpan_pbkdf2_dan_sesi_dicabut(self):
         token = self.login()
         conn = self.db()
         try:
@@ -137,8 +136,8 @@ class SecurityCase(unittest.TestCase):
             "POST", "/api/me/password", token=token,
             body={"current_password": "password123", "new_password": "rahasia123"})
         self.assertEqual(status, 200)
-        # Sesi lain yang sudah ada harus mati.
-        status, _, _ = self.request("GET", "/api/me", token=other)
+        # Sesi lama harus mati setelah password diganti.
+        status, _, _ = self.request("GET", "/api/me", token=token)
         self.assertEqual(status, 401)
         # Password baru berlaku, password lama tidak.
         status, _, _ = self.request(
@@ -146,6 +145,41 @@ class SecurityCase(unittest.TestCase):
             body={"username": "budi", "password": "password123"})
         self.assertEqual(status, 401)
         self.login("budi", "rahasia123")
+
+    def test_login_hanya_satu_perangkat_per_akun(self):
+        token = self.login()
+        status, _, payload = self.request(
+            "POST", "/api/login",
+            body={"username": "budi", "password": "password123"})
+        self.assertEqual(status, 409, payload)
+        self.assertEqual(payload["error"], "session_active")
+        self.assertTrue(payload.get("expires_at"))
+
+        # Sesi di perangkat pertama tidak ikut terhapus oleh percobaan kedua.
+        status, _, _ = self.request("GET", "/api/me", token=token)
+        self.assertEqual(status, 200)
+
+        # Logout di perangkat pertama membuka kesempatan login di perangkat lain.
+        status, _, _ = self.request(
+            "POST", "/api/logout", body={"token": token})
+        self.assertEqual(status, 200)
+        new_token = self.login()
+        self.assertNotEqual(new_token, token)
+
+    def test_sesi_kedaluwarsa_tidak_menghalangi_login(self):
+        token = self.login()
+        conn = self.db()
+        try:
+            conn.execute("UPDATE sessions SET expires_at = ?",
+                         ("2000-01-01T00:00:00.000000Z",))
+            conn.commit()
+        finally:
+            conn.close()
+        # Sesi lama tidak dianggap aktif, jadi login berikutnya boleh.
+        new_token = self.login()
+        self.assertNotEqual(new_token, token)
+        status, _, _ = self.request("GET", "/api/me", token=token)
+        self.assertEqual(status, 401)
 
     def test_login_dibatasi_setelah_percobaan_gagal(self):
         for _ in range(5):

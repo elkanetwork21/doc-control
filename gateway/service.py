@@ -2309,6 +2309,45 @@ class Gateway:
         return [(f"user:{ip}:{(username or '').strip().lower()}", LOGIN_MAX_FAILURES),
                 (f"ip:{ip}", LOGIN_IP_MAX_FAILURES)]
 
+    def _new_session(self, username, source="LOCAL", ip=None):
+        """Buat satu-satunya sesi aktif akun (login satu perangkat).
+
+        Pengecekan dilakukan di dalam BEGIN IMMEDIATE, jadi dua login yang
+        hampir bersamaan tidak bisa sama-sama membuat sesi. Sesi yang sudah
+        kedaluwarsa dibuang dulu, sehingga akun tetap bisa masuk lagi tanpa
+        menunggu admin.
+        """
+        token = secrets.token_urlsafe(32)
+        key = session_key(token)
+        now = clock.iso(self.now())
+        expires = clock.iso(clock.plus_hours(self.now(), SESSION_HOURS))
+        try:
+            with self.db.write() as conn:
+                conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+                active = conn.execute(
+                    "SELECT expires_at FROM sessions WHERE username = ?"
+                    " ORDER BY created_at DESC LIMIT 1", (username,)).fetchone()
+                if active is not None:
+                    raise ApiError(
+                        409, "session_active",
+                        "Akun ini masih login di perangkat lain. Logout dulu "
+                        "di perangkat tersebut, atau tunggu sesinya berakhir "
+                        "sebelum login di perangkat ini.",
+                        extra={"expires_at": active["expires_at"]})
+                conn.execute(
+                    "INSERT INTO sessions (token, username, created_at, expires_at)"
+                    " VALUES (?,?,?,?)", (key, username, now, expires))
+                self._audit(conn, username, "auth.login", "session", key[:12],
+                            {"source": source})
+        except ApiError as exc:
+            if exc.code == "session_active":
+                self._audit(self.db.conn(), username, "auth.login_blocked",
+                            "session", (ip or "")[:64],
+                            {"reason": "session_active"})
+            raise
+        return {"token": token, "expires_at": expires,
+                "user": self._user_payload(username)}
+
     def login(self, username, password, ip=None):
         username = (username or "").strip()
         if not username or password is None:
@@ -2341,27 +2380,13 @@ class Gateway:
             raise ApiError(401, "invalid_credentials", "Username atau password salah.")
 
         self._login_throttle.reset(keys)
-        token = secrets.token_urlsafe(32)
-        key = session_key(token)
-        now = clock.iso(self.now())
-        expires = clock.iso(clock.plus_hours(self.now(), SESSION_HOURS))
-        with self.db.write() as conn:
-            # Bersihkan sesi kedaluwarsa dan batasi sesi hidup per akun.
-            conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
-            conn.execute(
-                "DELETE FROM sessions WHERE username = ? AND token NOT IN"
-                " (SELECT token FROM sessions WHERE username = ?"
-                " ORDER BY created_at DESC LIMIT 19)", (username, username))
-            conn.execute(
-                "INSERT INTO sessions (token, username, created_at, expires_at)"
-                " VALUES (?,?,?,?)", (key, username, now, expires))
-            # Password hash lama (SHA-256 cepat) di-upgrade diam-diam.
-            if _password_needs_rehash(row["password_hash"]):
-                conn.execute("UPDATE users SET password_hash = ? WHERE username = ?",
-                             (_hash_password(password), username))
-            self._audit(conn, username, "auth.login", "session", key[:12], {})
-        return {"token": token, "expires_at": expires,
-                "user": self._user_payload(username)}
+        # Password hash lama (SHA-256 cepat) di-upgrade diam-diam.
+        if _password_needs_rehash(row["password_hash"]):
+            self.db.conn().execute(
+                "UPDATE users SET password_hash = ? WHERE username = ?",
+                (_hash_password(password), username))
+            self.db.conn().commit()
+        return self._new_session(username, ip=ip)
 
     def logout(self, token):
         if token:
